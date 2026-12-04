@@ -11,7 +11,8 @@ readme = "README.md"
 keywords = ["oauth", "dpop", "oauth2", "jwt", "rfc9449"]
 categories = ["authentication", "web-programming"]
 include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
-# Not on crates.io yet. Remove when the release workflow is added.
+# crates.io sets up trusted publishing only for a crate that exists: the
+# first version is published by hand, and this line goes in that release.
 publish = false
 
 [features]
