@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `verifier` feature: `verifier::Verifier`, which checks DPoP proofs on the
+  server side with the twelve checks of RFC 9449 section 4.3: the `typ`,
+  `alg` and `jwk` headers (private keys refused from the raw JSON), the
+  signature, `htm`, `htu` after RFC 3986 normalization, `iat` within a
+  configurable window, and at protected resources `ath` and the key the
+  access token is bound to. It accepts ES256, ES384, ES512, PS256, PS384,
+  PS512, RS256, RS384, RS512 and Ed25519 (also as `EdDSA`), and returns the
+  proof's JWK thumbprint for `cnf.jkt`. Errors map to `invalid_dpop_proof`,
+  `invalid_token` and `use_dpop_nonce`.
+- `verifier::ReplayStore`, recording each accepted proof once (RFC 9449
+  section 11.1) only after every other check passed, with
+  `MemoryReplayStore`, which refuses new proofs when full instead of
+  evicting live ones.
+- `verifier::NoncePolicy` for server nonces (RFC 9449 sections 8, 9 and
+  11.3), with `HmacNonces`: stateless nonces that servers sharing a secret
+  all accept, rotated on successful responses.
+- The traits use native `async fn`; `DynReplayStore` and `DynNoncePolicy`
+  allow choosing an implementation at run time.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

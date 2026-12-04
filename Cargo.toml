@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 # sha2 0.11 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
 rust-version = "1.88"
-description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449) for clients: proofs, protected resource requests and a wrapper for the oauth2 crate"
+description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449): proofs, protected resource requests, a wrapper for the oauth2 crate, and a proof verifier for servers"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/doxxx93/oauth-dpop"
 readme = "README.md"
@@ -15,12 +15,20 @@ include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APAC
 [features]
 # `DpopHttpClient`, a wrapper for the `oauth2` crate's HTTP clients.
 oauth2 = ["dep:oauth2"]
+# `Verifier`: checks DPoP proofs on the server side, with every algorithm
+# Keycloak accepts (ES256/384/512, PS256/384/512, RS256/384/512, Ed25519).
+verifier = ["dep:ed25519-dalek", "dep:hmac", "dep:p384", "dep:p521", "dep:rsa"]
 
 [dependencies]
 base64ct = { version = "1.8.3", features = ["alloc"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"], optional = true }
 getrandom = "0.4.3"
+hmac = { version = "0.13.0", optional = true }
 oauth2 = { version = "5.0.0", default-features = false, optional = true }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pem", "std"] }
+p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"], optional = true }
+p521 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"], optional = true }
+rsa = { version = "0.10.0", default-features = false, features = ["pkcs1v15", "std"], optional = true }
 serde_json = "1.0.154"
 sha2 = { version = "0.11.3", default-features = false }
 zeroize = "1.9.2"

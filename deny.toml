@@ -19,7 +19,8 @@ ignore = [
 allow = [
     "MIT",
     "Apache-2.0",
-    # subtle (constant-time helpers under every RustCrypto crate, so p256).
+    # subtle (constant-time helpers under every RustCrypto crate, so p256),
+    # and ed25519-dalek and curve25519-dalek (the `verifier` feature).
     "BSD-3-Clause",
     # ICU crates under url's idna, which oauth2 depends on; unicode-ident
     # (proc-macro2) for the derive macros in that tree.
