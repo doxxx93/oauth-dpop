@@ -92,14 +92,14 @@ where
 /// once more with a new proof carrying that nonce (RFC 9449 section 8).
 ///
 /// It implements [`SyncHttpClient`] when the wrapped client does, and
-/// [`AsyncHttpClient`] when the wrapped client implements it for every
-/// lifetime with futures that are `Send + Sync`, as `reqwest::Client` does
-/// outside WebAssembly. That rules out a client whose futures are only
-/// `Send` (a boxed `dyn Future + Send`) or borrow from their surroundings
-/// (a closure over local state): with looser bounds, rustc cannot prove the
-/// boxed future `Send`. Proofs carry no `ath`,
-/// so it is meant for requests to the authorization server, not to
-/// protected resources.
+/// [`AsyncHttpClient`] when the wrapped client is `Sync` and its futures are
+/// `Send`: `reqwest::Client` outside WebAssembly, a custom client returning
+/// a boxed `dyn Future + Send`, or a closure. Its own futures are `Send`
+/// (not `Sync`, unlike `reqwest::Client`'s), so token requests can run in
+/// spawned tasks and web handlers.
+///
+/// Proofs carry no `ath`, so it is meant for requests to the authorization
+/// server, not to protected resources.
 pub struct DpopHttpClient<C> {
     inner: C,
     key: DpopKey,
@@ -169,35 +169,35 @@ fn dpop_nonce(headers: &HeaderMap) -> Option<&str> {
     value.to_str().ok()
 }
 
+type InnerFuture<'c, E> = Pin<Box<dyn Future<Output = Result<HttpResponse, E>> + Send + 'c>>;
+
 impl<'c, C> AsyncHttpClient<'c> for DpopHttpClient<C>
 where
-    C: for<'a> AsyncHttpClient<'a> + Sync,
-    for<'a> <C as AsyncHttpClient<'a>>::Future: Send + Sync,
+    C: AsyncHttpClient<'c> + Sync + 'c,
+    C::Future: Send,
 {
-    type Error = DpopHttpClientError<<C as AsyncHttpClient<'c>>::Error>;
-    type Future =
-        Pin<Box<dyn Future<Output = Result<HttpResponse, Self::Error>> + Send + Sync + 'c>>;
+    type Error = DpopHttpClientError<C::Error>;
+    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, Self::Error>> + Send + 'c>>;
 
     fn call(&'c self, request: HttpRequest) -> Self::Future {
+        // Boxing the inner future keeps its type, which depends on `'c`, out
+        // of the async block below. Without that, rustc cannot prove the
+        // block `Send` unless `C` implements the trait for every lifetime.
+        let inner = &self.inner;
+        let send = move |request: HttpRequest| -> InnerFuture<'c, C::Error> {
+            Box::pin(inner.call(request))
+        };
         Box::pin(async move {
             let uri = request.uri().to_string();
             let first = self.sign(request.clone(), &uri)?;
-            let response = self
-                .inner
-                .call(first)
-                .await
-                .map_err(DpopHttpClientError::Http)?;
+            let response = send(first).await.map_err(DpopHttpClientError::Http)?;
             if !self.needs_retry(&uri, &response) {
                 return Ok(response);
             }
             // RFC 9449 section 8: retry once, with a new proof that carries
             // the nonce.
             let second = self.sign(request, &uri)?;
-            let response = self
-                .inner
-                .call(second)
-                .await
-                .map_err(DpopHttpClientError::Http)?;
+            let response = send(second).await.map_err(DpopHttpClientError::Http)?;
             self.needs_retry(&uri, &response);
             Ok(response)
         })

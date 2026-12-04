@@ -312,3 +312,50 @@ fn works_with_reqwest() {
     let http = DpopHttpClient::new(oauth2::reqwest::Client::new(), DpopKey::generate().unwrap());
     assert_async_client(&http);
 }
+
+/// A custom client in the style of a reqwest-middleware wrapper: its futures
+/// are `Send` but not `Sync`.
+struct BoxFutureClient(FakeServer);
+
+impl<'c> AsyncHttpClient<'c> for BoxFutureClient {
+    type Error = io::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<HttpResponse, io::Error>> + Send + 'c>>;
+
+    fn call(&'c self, request: HttpRequest) -> Self::Future {
+        let response = self.0.respond(request);
+        Box::pin(async move { response })
+    }
+}
+
+#[tokio::test]
+async fn wraps_a_client_whose_futures_are_only_send() {
+    let server = FakeServer::new(vec![response(200, TOKEN_RESPONSE, None)]);
+    let http = DpopHttpClient::new(BoxFutureClient(server), DpopKey::generate().unwrap());
+    let oauth = oauth_client();
+    let request = oauth
+        .exchange_code(AuthorizationCode::new("code".to_owned()))
+        .request_async(&http);
+    fn assert_send<T: Send>(_: &T) {}
+    assert_send(&request);
+    assert!(is_dpop_bound(&request.await.unwrap()));
+    assert_eq!(http.inner().0.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn wraps_a_closure_that_borrows_local_state() {
+    // oauth2 documents `Fn(HttpRequest) -> F` as the way to write a custom
+    // client; such a closure may borrow from its surroundings.
+    let server = FakeServer::new(vec![response(200, TOKEN_RESPONSE, None)]);
+    let closure = |request: HttpRequest| {
+        let response = server.respond(request);
+        async move { response }
+    };
+    let http = DpopHttpClient::new(closure, DpopKey::generate().unwrap());
+    let token = oauth_client()
+        .exchange_code(AuthorizationCode::new("code".to_owned()))
+        .request_async(&http)
+        .await
+        .unwrap();
+    assert!(is_dpop_bound(&token));
+    assert_eq!(proof_claims(&server.requests()[0])["htm"], "POST");
+}
