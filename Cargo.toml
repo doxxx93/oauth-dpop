@@ -28,12 +28,16 @@ sha2 = { version = "0.11.3", default-features = false }
 zeroize = "1.9.2"
 
 [dev-dependencies]
-# No TLS: the doc examples only compile, and the Keycloak test talks plain
-# HTTP to localhost.
 oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest"] }
-# The version oauth2 5.0 uses, so the tree has one copy.
-reqwest = { version = "0.12.28", default-features = false }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+# The version oauth2 5.0 uses, so the tree has one copy. native-tls for the
+# Bluesky example: rustls would add ISC and CDLA-Permissive-2.0 licenses.
+reqwest = { version = "0.12.28", default-features = false, features = ["native-tls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[[example]]
+name = "bluesky"
+required-features = ["oauth2"]
 
 [package.metadata.docs.rs]
 all-features = true

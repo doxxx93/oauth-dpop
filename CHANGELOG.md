@@ -21,3 +21,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values for requests to protected resources, for any HTTP client, and
   `observe_response`, which keeps resource server nonces and reports a `401`
   `use_dpop_nonce` challenge to retry (RFC 9449 sections 7 and 9).
+- `examples/bluesky.rs`: an AT Protocol OAuth login (pushed authorization
+  request, code exchange) and a PDS request, all with DPoP and server nonces.
