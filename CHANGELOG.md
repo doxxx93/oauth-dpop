@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only with `trust_proxy_headers`, which names the one header family to
   read and refuses a malformed `Forwarded`. A new nonce from the nonce policy goes out in
   `DPoP-Nonce` with `Cache-Control: no-store` on successful responses.
+- `examples/axum.rs`: an axum resource server with `DpopLayer` and server
+  nonces, and a client that calls it.
 
 ### Fixed
 

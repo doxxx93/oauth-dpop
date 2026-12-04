@@ -39,6 +39,7 @@ tower-service = { version = "0.3.3", optional = true }
 zeroize = "1.9.2"
 
 [dev-dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["tokio", "http1"] }
 oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest"] }
 # The version oauth2 5.0 uses, so the tree has one copy. native-tls for the
 # Bluesky example: rustls would add ISC and CDLA-Permissive-2.0 licenses.
@@ -50,6 +51,10 @@ tower = { version = "0.5.3", default-features = false, features = ["util"] }
 [[example]]
 name = "bluesky"
 required-features = ["oauth2"]
+
+[[example]]
+name = "axum"
+required-features = ["tower"]
 
 [package.metadata.docs.rs]
 all-features = true

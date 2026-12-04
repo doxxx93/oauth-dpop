@@ -24,15 +24,17 @@ The server side is in progress, unreleased:
 - The `verifier` feature: `Verifier`, the checks of RFC 9449 section 4.3
   for token endpoints and protected resources, with replay detection and
   server nonces. It accepts ES256/384/512, PS256/384/512, RS256/384/512
-  and Ed25519, and is tested against the RFC examples and proofs signed by
-  OpenSSL for every algorithm.
+  and Ed25519, and is tested against the RFC examples and against proofs
+  for every algorithm from OpenSSL and from panva's `dpop` and `jose`
+  (the JavaScript libraries most clients use).
 
 - The `tower` feature: `DpopLayer`, a tower layer for resource servers
   (axum, tonic, hyper) that validates the access token through a
   `TokenBinding` the server supplies, checks the proof with the
   `Verifier`, and answers refused requests as RFC 9449 sections 7.1, 7.2
   and 9 describe. It is tested against Keycloak 26.4 and 26.8 tokens,
-  introspected through Keycloak.
+  introspected through Keycloak; `examples/axum.rs` runs it in an axum
+  server.
 
 ## Install
 
