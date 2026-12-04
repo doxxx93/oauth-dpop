@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `verifier` feature: `verifier::Verifier`, which checks DPoP proofs on the
   server side with the twelve checks of RFC 9449 section 4.3: the `typ`,
   `alg` and `jwk` headers (private keys refused from the raw JSON), the
-  signature, `htm`, `htu` after RFC 3986 normalization, `iat` within a
-  configurable window, and at protected resources `ath` and the key the
+  signature, `htm`, `htu` after RFC 3986 normalization (refusing request
+  URIs with `.` or `..` path segments, which a server would route
+  differently), `iat` within a configurable window, and at protected resources `ath` and the key the
   access token is bound to. It accepts ES256, ES384, ES512, PS256, PS384,
   PS512, RS256, RS384, RS512 and Ed25519 (also as `EdDSA`), and returns the
   proof's JWK thumbprint for `cnf.jkt`. Errors map to `invalid_dpop_proof`,

@@ -120,7 +120,8 @@ impl<'a> Request<'a> {
     ///
     /// The URI must be the external one: behind a reverse proxy, the
     /// scheme and host the client used, not those the server sees. The
-    /// query is ignored (check 9).
+    /// query is ignored (check 9). A path with `.` or `..` segments is
+    /// refused with [`VerifyError::InvalidRequestUri`].
     pub fn new<I>(method: &'a str, uri: &'a str, proofs: I) -> Self
     where
         I: IntoIterator<Item = &'a str>,
@@ -380,7 +381,9 @@ impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
     /// of the request is valid.
     pub async fn check(&self, request: &Request<'_>) -> Result<CheckedProof, VerifyError> {
         let now = self.now();
-        let htu = syntax::normalize_htu(request.uri).ok_or(VerifyError::InvalidRequestUri)?;
+        let htu = syntax::normalize_htu(request.uri)
+            .filter(|_| !syntax::has_dot_segment(request.uri))
+            .ok_or(VerifyError::InvalidRequestUri)?;
         // Check 1: not more than one DPoP header.
         let proof = match request.proof {
             Proofs::Missing => return Err(VerifyError::InvalidProof(ProofError::Missing)),
@@ -431,14 +434,18 @@ impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
 
     /// Records a proof from [`Verifier::check`] in the replay store (RFC
     /// 9449 section 11.1), refusing it if a proof with the same `jti` and
-    /// `htu` is already there.
+    /// `htu` is already there. A proof recorded more than a second after
+    /// its window closed is refused as [`ProofError::Expired`], since its
+    /// replay entry would expire at once.
     pub async fn record(&self, checked: CheckedProof) -> Result<VerifiedProof, VerifyError> {
-        let entry = ReplayEntry::new(
-            &checked.htu,
-            checked.proof.jti(),
-            checked.expires_at,
-            self.now(),
-        );
+        let now = self.now();
+        // Section 11.1: the entry has to outlive the window in which the
+        // proof is accepted. Once it would be expired already, a copy
+        // checked in time could no longer be told apart.
+        if now >= checked.expires_at {
+            return Err(VerifyError::InvalidProof(ProofError::Expired));
+        }
+        let entry = ReplayEntry::new(&checked.htu, checked.proof.jti(), checked.expires_at, now);
         if !self
             .replay_store
             .insert(entry)

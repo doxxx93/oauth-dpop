@@ -1278,6 +1278,72 @@ async fn check_does_not_record_and_record_does_once() {
 }
 
 #[tokio::test]
+async fn a_late_record_is_refused_rather_than_forgotten() {
+    // Section 11.1: the jti is kept for the window in which the proof is
+    // accepted. Here the window closes 60 s after iat and the entry lives
+    // a second longer.
+    let now = Arc::new(AtomicU64::new(NOW + 59));
+    let clock = now.clone();
+    let verifier = Verifier::new().with_clock(move || at(clock.load(Ordering::SeqCst)));
+    let proof = sign(&header(), &claims());
+    let request = Request::new("GET", URI, [proof.as_str()]);
+    let first = verifier.check(&request).await.unwrap();
+    now.store(NOW + 60, Ordering::SeqCst);
+    let second = verifier.check(&request).await.unwrap();
+    let third = verifier.check(&request).await.unwrap();
+    // Recorded at the edge: stored, and the copy is a replay.
+    verifier.record(first).await.unwrap();
+    assert_eq!(
+        proof_error(verifier.record(second).await),
+        ProofError::Replayed
+    );
+    // Once the entry would expire at once, recording would forget the
+    // proof, so a copy checked in time could pass.
+    now.store(NOW + 61, Ordering::SeqCst);
+    assert_eq!(
+        proof_error(verifier.record(third).await),
+        ProofError::Expired
+    );
+}
+
+#[tokio::test]
+async fn request_uris_with_dot_segments_are_refused() {
+    // The proof is for /api, which /x/../api normalizes to (RFC 3986
+    // section 6.2.2.3), but a server routes on the path as sent.
+    let proof = sign(&header(), &claims());
+    for uri in [
+        "https://rs.example.com/x/../api",
+        "https://rs.example.com/x/%2E%2E/api",
+        "https://rs.example.com/./api",
+    ] {
+        let result = pinned(NOW)
+            .verify(&Request::new("GET", uri, [proof.as_str()]))
+            .await;
+        assert!(
+            matches!(result, Err(VerifyError::InvalidRequestUri)),
+            "{uri}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn raw_utf8_in_the_path_matches_its_percent_encoding() {
+    // http::Uri and hyper pass raw UTF-8 in the path through; it is the
+    // URI of its percent-encoded form (RFC 3987 section 3.1).
+    let mut claims = claims();
+    claims["htu"] = json!("https://rs.example.com/caf%C3%A9");
+    let proof = sign(&header(), &claims);
+    pinned(NOW)
+        .verify(&Request::new(
+            "GET",
+            "https://rs.example.com/caf\u{e9}",
+            [proof.as_str()],
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn request_uris_as_http_stacks_send_them() {
     // `http::Uri` and reqwest leave `|`, `{`, `}` and `^` unencoded in the
     // query, which check 9 ignores, and `|` in the path.
