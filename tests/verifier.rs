@@ -399,6 +399,356 @@ async fn algorithms_can_be_narrowed() {
     }
 }
 
+/// A proof made by another implementation.
+struct Vector {
+    lib: &'static str,
+    alg: &'static str,
+    /// The thumbprint the library computed (RFC 7638).
+    jkt: &'static str,
+    method: &'static str,
+    uri: &'static str,
+    /// Sent with figure 13's access token, bound to `jkt`.
+    with_token: bool,
+    proof: &'static str,
+}
+
+/// Proofs from panva's `dpop` 2.1.2, the most used DPoP client library (npm
+/// `dpop`), for every key type it makes (ES256, PS256, RS256, Ed25519), and
+/// from panva's `jose` 6.2.19 for the other seven algorithms, both over Node
+/// 24.23.0's WebCrypto. The thumbprints are the libraries' own
+/// (`calculateThumbprint`, `calculateJwkThumbprint`). `dpop` puts `htu` in
+/// the proof as the caller gave it, so one caller passed the full URL with
+/// its query and fragment.
+const PANVA_VECTORS: &[Vector] = &[
+    Vector {
+        lib: "dpop",
+        alg: "ES256",
+        jkt: "Agsf2Zg-IhV_jWueyGTejHNjksIgl8ewyWhId4LFsag",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2Ijoi",
+            "UC0yNTYiLCJ4IjoiSWdqSkZwaXdLampvbmQ0V2hPREJNOGdjV2ROb0NHVjNGVDZSNWdyMExZVSIs",
+            "InkiOiJabGlCWVRXTFBpZkctVnJfSWxCN3ZWTndmSTdQd19vZzFCTWZJbWE2LWNrIn19.eyJpYXQ",
+            "iOjE3OTYzNzA5MzYsImp0aSI6IjQwZmE5OWYwLWQwYmQtNGUzZS05ZTZkLTRkNmRhNmM0MjU5ZiI",
+            "sImh0bSI6IkdFVCIsIm5vbmNlIjoiZXlKN1NfekcuZXlKSDAtWi5IWDR3LTd2IiwiaHR1IjoiaHR",
+            "0cHM6Ly9ycy5leGFtcGxlLmNvbS9hcGkiLCJhdGgiOiJmVUh5TzJyMlozRFo1M0VzTnJXQmIweFd",
+            "Yb2FOeTU5SWlLQ0Fxa3NtUUVvIn0.Wd0VM508EvLKfU03YETMrgfrzaa_4GD8qKGP7_k0ZRcX4gj",
+            "LuLEjkfzSUB-i9f4PF-93Wa4ug4tSjN9kQDjXig",
+        ),
+    },
+    Vector {
+        lib: "dpop",
+        alg: "PS256",
+        jkt: "Dim8g2H73g_xumeOq7G458LeV4CqLXp8eph7vF3D_Lo",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJQUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsImUiOiJB",
+            "UUFCIiwibiI6IjBmTjVsdnpfM0xmNkUxc3hBZUhyOV9YTGlHNk8taTlrV3ZFTGpLN0RKT3Z3MFhJ",
+            "QTctNWlGYTk4QzZPbmZIQ3hDSVJYcHdoZXVrM2R2TXhWeFVlVTVybGQycnZiUFJ2OUtzRXhmTUxS",
+            "Y2kxTjZrYjRlNkk1RjR3bEwwbmlEdkdGZDN3bFNBUlc2NkJOcmRqQjBnYS1YVjVUNGVlMm0zZ3Nx",
+            "VUNCNk0xclFmbWlFZ0dIY1djVl95S0hUaktUbExWYUYyaE1JemNYSWpRVmlnc215dHIyeGk2dlZt",
+            "UnVWdmNqV3Z2N3gyTnNHMVhjYnJRT2kzOXhjamhBbGhQX2NaSFpGYlFEVzlMLS1uLV9NN0I5OGll",
+            "TUVmUlVDLUp3UzVXRjFLRFNmdm41djRDaU9NclpQZlV4NE5IMEswQVpmTy1qcVBJX1JOSnFWX1NY",
+            "NVVFRE81dDI0USJ9fQ.eyJpYXQiOjE3OTYzNzA5MzYsImp0aSI6ImQ4OTdiOGIwLTJjMTctNDBkN",
+            "y1iYTkzLTVhYjBhN2I5YTQzMyIsImh0bSI6IkdFVCIsIm5vbmNlIjoiZXlKN1NfekcuZXlKSDAtW",
+            "i5IWDR3LTd2IiwiaHR1IjoiaHR0cHM6Ly9ycy5leGFtcGxlLmNvbS9hcGkiLCJhdGgiOiJmVUh5T",
+            "zJyMlozRFo1M0VzTnJXQmIweFdYb2FOeTU5SWlLQ0Fxa3NtUUVvIn0.PR6BhqK19ILcWYjGW-yVT",
+            "JjMbtupErTbQxnd1WVWfYbmAKtEM65u-2FczI6eYeSmDo2xJY25jclmBybAx4Ai9i5XZB6DW-vOz",
+            "hZlt0su1IXaJRtRrk6jA59YsPBJzOZ-n_h4qTLWP-pe5AiaWl83SbozTriNGbFoBUqzQltoevhVh",
+            "pzaVar3qT7Z5Zzg6qYs9lXeX9dRrMVfXbDH3CV-ipH3n0h3cgPF6FY-py5liuRkshYL_Tmopam73",
+            "foRDv_EyXCcFMBb2ECYUR9k8nvwx_vzYEGwZY803UTFhhHbN0R5VXSs5fHV7z00lOwZc8jvDJtB2",
+            "JbbjYCH2zpir-BLBw",
+        ),
+    },
+    Vector {
+        lib: "dpop",
+        alg: "RS256",
+        jkt: "MeS2SSL77_fGaOMJms-dKqVo6HAYGA1XVqOjSld1L34",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJSUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsImUiOiJB",
+            "UUFCIiwibiI6InpBWm5xcDFQWGpaT0d6VlRxUTRwb2E4WnRhck50dGs3TnBuUXZSNEhJM1F2dFc4",
+            "LXl2bEZYNlBzSXgtb3ZINV8zdlVlWmdoQmptNTBVTUk1TkoyRHFYU3dZcVBGSWhLdndzOGl3MHRE",
+            "YTk0dXRHRHZ5OV9oZUdzUE9ZV3BrS0xESURKemVUay1faDhnbVpCOHhJMktKeFJobk9WUEY4Sjg2",
+            "ejNYc3ctdWxhb0wxd0RnNGNObVF2dU50Z1lnTzgtN1dSclBFMmRJNlU5LS10V0xieTF0Tl8wVmRu",
+            "anBPaWhDZkFEdTZOek9LRlpjdEpXRnJ4eTN3WXlIV1RkdWNRWXlLaHpQZUE2TWthZlZIT1Q1dzVV",
+            "UWp1T3R5emhwMjVYVkV6LVdZT2ZkUGZqQjBXdS1ZaHRNVzE5WGZMdUNmLWZPRGo4bFlJU3NoR1Vn",
+            "YVc2LVZLeGN5USJ9fQ.eyJpYXQiOjE3OTYzNzA5MzYsImp0aSI6IjA1MGMyOWNlLTdkOWYtNGViZ",
+            "S1hZmNhLTQ4ZjA3MzhmNTg3MyIsImh0bSI6IkdFVCIsIm5vbmNlIjoiZXlKN1NfekcuZXlKSDAtW",
+            "i5IWDR3LTd2IiwiaHR1IjoiaHR0cHM6Ly9ycy5leGFtcGxlLmNvbS9hcGkiLCJhdGgiOiJmVUh5T",
+            "zJyMlozRFo1M0VzTnJXQmIweFdYb2FOeTU5SWlLQ0Fxa3NtUUVvIn0.XNYoYYo8FfbVAxKZxvi9E",
+            "R7BmOmGxC4TdjyFOB3aEBHP3fVefv84Aw1DuxgRRpkiNkkpPoiV_8Lyz--oPVYSo8At8yecXKHeb",
+            "Cg5Sd9uABWVYk9_xTpiDVlpCreSaCKWHuB6A03TX9gMYXqle8PP3i18h4_VTI7UzCyDClldxgvND",
+            "Htyo9FJsM_j7LkfxVY7hb7OY3e9C3wLqp6tLtuHFwy1nJeGaqUjRxbC65MelEeQeWWdOhusfImjT",
+            "WFmcoM6RGTfiIksYDrFgWKYOxKW1UmjELYeK_KsL_vDSTsD6fBJ7rexNXGlbw4YngXntwsuyy6zO",
+            "n6aZlWKqry3YfL8Bw",
+        ),
+    },
+    Vector {
+        lib: "dpop",
+        alg: "Ed25519",
+        jkt: "h5mLGhdtExS71jTeuLVoRJaNuwQCKyDvdsvPmuzRVBI",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiZHBvcCtqd3QiLCJqd2siOnsia3R5IjoiT0tQIiwiY3J2",
+            "IjoiRWQyNTUxOSIsIngiOiIyVnVMUU8wTk9relVsd3E4N3RnQ0hPZHFBNDc4djByQVozcmI0RFRY",
+            "cXlnIn19.eyJpYXQiOjE3OTYzNzA5MzYsImp0aSI6IjhmMmEzNmEyLTIzMGQtNDY3YS1iOTBiLTI",
+            "wYjYzYzEwODM3NCIsImh0bSI6IkdFVCIsIm5vbmNlIjoiZXlKN1NfekcuZXlKSDAtWi5IWDR3LTd",
+            "2IiwiaHR1IjoiaHR0cHM6Ly9ycy5leGFtcGxlLmNvbS9hcGkiLCJhdGgiOiJmVUh5TzJyMlozRFo",
+            "1M0VzTnJXQmIweFdYb2FOeTU5SWlLQ0Fxa3NtUUVvIn0.adgfBuXHCzd_Y4Nb4aToQJlylEXjYsF",
+            "lkfb7csqd8SuSnTiGnJE4WH12ocYO9ICILm0xhZW3ECkT2xAx-xpYCA",
+        ),
+    },
+    Vector {
+        lib: "dpop",
+        alg: "ES256",
+        jkt: "JyY-VEqYhhleEsy6LM34ttB7WanXFzZiR1Y0JE1I_Fg",
+        method: "POST",
+        uri: "https://as.example.com/token",
+        with_token: false,
+        proof: concat!(
+            "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2Ijoi",
+            "UC0yNTYiLCJ4IjoiTDVNUnc4Y2RrLWVQM3J2WENyU1Bpak5iQkxMVmI3VEpCT1IzeWp2ZVBGSSIs",
+            "InkiOiJMWW9YYllNLTJkTXZVc1oycHlILUlZdm13YUhwaDVaOEZWRUpUOHBKamZvIn19.eyJpYXQ",
+            "iOjE3OTYzNzA5MzYsImp0aSI6ImI1ZTQ5Y2VjLTNiMjctNDMzYy04MjZhLTc2MzhiMDM0MjllMCI",
+            "sImh0bSI6IlBPU1QiLCJodHUiOiJodHRwczovL2FzLmV4YW1wbGUuY29tL3Rva2VuIn0.NMmWvBj",
+            "UAuHQIdxqAWvxiQXqMHawcvUjza1w02owjc3O7CVsCgQMac0VzeWMSENyXCOobiQQsXohMwnxA1T",
+            "aQA",
+        ),
+    },
+    Vector {
+        lib: "dpop",
+        alg: "ES256",
+        jkt: "JyY-VEqYhhleEsy6LM34ttB7WanXFzZiR1Y0JE1I_Fg",
+        method: "GET",
+        uri: "https://rs.example.com/api/items?q=a|b&page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwiY3J2Ijoi",
+            "UC0yNTYiLCJ4IjoiTDVNUnc4Y2RrLWVQM3J2WENyU1Bpak5iQkxMVmI3VEpCT1IzeWp2ZVBGSSIs",
+            "InkiOiJMWW9YYllNLTJkTXZVc1oycHlILUlZdm13YUhwaDVaOEZWRUpUOHBKamZvIn19.eyJpYXQ",
+            "iOjE3OTYzNzA5MzYsImp0aSI6IjEwMjk4ZjE4LTc1ZjctNDg5Yy1iNGQ3LTE3YzEwMzhiMGQxNSI",
+            "sImh0bSI6IkdFVCIsImh0dSI6Imh0dHBzOi8vcnMuZXhhbXBsZS5jb20vYXBpL2l0ZW1zP3E9YXx",
+            "iJnBhZ2U9MiN0b3AiLCJhdGgiOiJmVUh5TzJyMlozRFo1M0VzTnJXQmIweFdYb2FOeTU5SWlLQ0F",
+            "xa3NtUUVvIn0.MI4kry3PcQzKmA7ptKCDww40TJtUPjFTnkH7BzreooeSReSMQJuS4qEySVWfGYE",
+            "gk3jMFXiKl-nYLyXyOFRxCQ",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "ES384",
+        jkt: "ijrG9l6sQOkPdBAEWyPKHsMTqXv3P0Jv3_8-3yuzL8w",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFUzM4NCIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwieCI6Im1o",
+            "MnlCMHNXcGc4SThPamNTSGEwZ2dOLXpjSlQ5aXV4aTFwb0lOOUZ1YlAyaXI0c1d4TDExeXhKUmUw",
+            "SkozckgiLCJ5IjoieklOX1A4OXRCcDBIbXloWk83QndlTWplcWhXcERDSWFCeVFMM3pDRkpFeHlr",
+            "QVVaVl9ZRkd2OUVpeUM0NFYxVCIsImNydiI6IlAtMzg0In19.eyJodG0iOiJHRVQiLCJodHUiOiJ",
+            "odHRwczovL3JzLmV4YW1wbGUuY29tL2FwaSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB",
+            "4V1hvYU55NTlJaUtDQXFrc21RRW8iLCJub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diI",
+            "sImp0aSI6IjAxZGMyZjg2LWExMmQtNDZiMi04YTVlLWM5OWZiYTA3NzRmNiIsImlhdCI6MTc5NjM",
+            "3MDkzNn0.zq47dRPfkgWERJ3smg41MZlgLmj0rXthspT63NepUDjytIt7OtOwPqzrif9F2hhxs-b",
+            "yAJYIE54FIg58nEVca0HTcP2BRayK5-aQ3tNK3ynONY23v1kKipz3oA9Z1ZCT",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "ES512",
+        jkt: "YbDwPepzTvFSN5ntEEvei_ruYtsgI6j_Xp7zGt_ON9c",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFUzUxMiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IkVDIiwieCI6IkFi",
+            "NFJlM3NmRmtIWHlGbUZMbmp6LU5jdlNYVjJreFZhY1ZHaUJaam4xR2NvUGhxcjdDOFdMSEV5NllS",
+            "RXJ6ZDgyWFhkUkx2aEo0NDNid3dQV1hiSWxUWDAiLCJ5IjoiQU9hbmJ1ZUVUZXpzZlVXZDdGSWdw",
+            "S3ZZUWVya1ZBUWpZLVgtQzZNVl95RWxsYXhGY1AtaE5oOTl0RkhSMWV2RUIzNXBkRlhpRlI2eEFN",
+            "c2ZaTFF2N1hRSiIsImNydiI6IlAtNTIxIn19.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3J",
+            "zLmV4YW1wbGUuY29tL2FwaSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTl",
+            "JaUtDQXFrc21RRW8iLCJub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6ImU",
+            "3ODYyNmI1LWI3N2EtNDcyOC04ZTYyLWUwOWQ0YTY4ZmExNiIsImlhdCI6MTc5NjM3MDkzNn0.AII",
+            "xFQJhksb4S-P3WxuhdXCoyAzcPXJcQSRJlRriQaLcyQ6J_Bjsl-1cOkphAn6hgmyBLNLuOtYzYd3",
+            "QNQh7qHO4AQdJqOfSrMprgCu2TJxCw0rZlyYBLknITS9uKH-bhwTFmCeX1sI4d-a3NGUSvjcGnwn",
+            "5oy2zB4Pd3RlFww8AdXmP",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "PS384",
+        jkt: "nvYwLQG99be4MO0QoXbGe4K3uENWDJOKCqwhHv8w36s",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJQUzM4NCIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsIm4iOiJv",
+            "U1JYWkowbnQzWXNFR1VuSTh2YWFrRkNNbmE3akdicXpEWEg5Q2VnVHBxVDdXT2NsdWh2NU4xM1FR",
+            "QWt4SnZDZFp3WHdDSVA1elZ2Nm5rM3BheDVGM21ubTA4cGEtOGhlM1ZlRU10ay1ORUZER2pHaUps",
+            "N185WVdaT0lnR29pcUVlcXVERU1PSFpLeGowcWJUNTVzUV8tTnk3bmVDOGRsOFBPb29mSG84UFBf",
+            "MlBkZmc0MG5Mb2ZaX3BpRXRZaDc0QVp1cFVMQjZqMUljbDBhRE5jaXMyRkRuZUpKaUtUUzhyNUpj",
+            "OEpDR2RXOTVsdDluSUs0V0FiWFJrT2psczlNczhvcXlrbGJUbmdHV25KbF9HT0RLNHpaTnJiV2dz",
+            "bFQ3UjJrRGZhNUY5SnVKNUVxMUsxaTJZVFR2cVRyOE1zWEZzVFcyRDdjVXdxYUk5eU5pYjNHOHci",
+            "LCJlIjoiQVFBQiJ9fQ.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3JzLmV4YW1wbGUuY29tL",
+            "2FwaSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTlJaUtDQXFrc21RRW8iL",
+            "CJub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6ImFlNmJlYTg0LTUxZjYtN",
+            "DYxYi1hM2VlLWZkZDI5MjkxMmQzYSIsImlhdCI6MTc5NjM3MDkzNn0.D4h8MgvnEPn6STVDQHXC0",
+            "xmcJnZc3hf99Hz2MJaUzaBVKpkfNHAEQ_zOk6yZadJTHDoRanNWfk501xkjC1YgpJ8CAuWGh-o31",
+            "O3zV3Xvu6P23KmlzJfey3bePCAtl9qafjYlWHIITVt5GEUHK1e0eC2H7uuCV8x5Rc1asaxQxFAmt",
+            "yypsou49JlhQ_YE7sJSGFd1NYp6k1yz9ZFIZgvJjzD_Ym_2_0TKj4t4TcoOEshrsnAnb-k__B2jt",
+            "E5BGXRdcVoTQ6twLkLtgmvc6KlMibMsebyX_ShP1ElGwuoPAaEgu7bhneto1ihqmKjPefVHaFpuv",
+            "wTrPYhfJcb-Lt79sQ",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "PS512",
+        jkt: "gMIzrcybvAq6sZrNgL0zbvL6QJkST3FGjjkm1VVDPpw",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJQUzUxMiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsIm4iOiIy",
+            "bjJBTHZsT3A0T0dJc1NJdTg0M21fRk9XakZ1Y0ZrVUtRcWNRaF9fMjJfWmZod1VneXdPNkZKa2M2",
+            "TmJtRk9zUEtPd0N2UDBPUWtab3YwNE5oQ0YydXhDZno5SG1LZ2l6NHdUNmtXUERLdHJfYVVwSjRk",
+            "cjl4cnl5cnpnUHBCdXVfOTE3TWtlYnNFQ0I1YVRDSVpwNDRKc1A4REd2b3hCbERKc1RRTWgxeENq",
+            "WF9ydER1OXJOeVAyc1lMMWxnYTE3YmZvRWJjLWhPU2FwU0RBTzBOVDZBb3pPNVlaSUt2Qi03bFAw",
+            "eTFhaDJRcDl1MjFSQzY0T0RRVmpPaG5KbUc3c0lkTklKRGZDa1hxYmdnWUZHaHYteFg1OU9DOFN6",
+            "aXdWYkdGWlhWcm9yNjVuSWRzeFUtNHZiaG80Y3pXaVFhVWJQQzJsVDNrVHNfeGR2VVJaUlh2b2lC",
+            "dWdZQ05DaElpc1p6bWlCQXAtdld6bjFtZlhKVXVza2Uwd0dua09iQ1RuQUxVRENDX0JkYXVLLWti",
+            "eHlvbDFzaHJPM0V3SzhpZGxlTUE3eUxnMlpzNU1wZlBWSFprQzRwUnBTTTZlMklLNkNneXY0REpv",
+            "bGYxUGh4VU9YT3Q2Z0hmMng3MWFNQXpQWDZ5V000Snl1RHRYTUxjX2hadEhUQlk4b28xQnQ3SFhn",
+            "Qi1lTW14dzJNRUFkeDUyakZRek52ZTdneFJndGtKQVAyNGRsS1ZZSW9xdUp3Xzl5S0dseS1yLXZU",
+            "aHFkOGpIaHNNVm9PYkwwVmVEM2dMc2RCcU5wbUtXSVBsa2hUYWxOVHI3QUdRUHFqcHBnVlBjWVhF",
+            "NUlITlV0cHZlNTM0TXl0STNqM2tLTGtBMVg0d1JyZFgwM3RmQXRNck5LazY2TXNKd3RxaGhYVSIs",
+            "ImUiOiJBUUFCIn19.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3JzLmV4YW1wbGUuY29tL2F",
+            "waSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTlJaUtDQXFrc21RRW8iLCJ",
+            "ub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6IjdhNDBjOWU1LWI2NTctNDE",
+            "4OC05ODM0LTJkODU2Yzc5NWIwYiIsImlhdCI6MTc5NjM3MDkzNn0.CvHRfgZjR9vmmJROhng0oDL",
+            "XtYTN7KsXxZywssq10hNvug4RYL2nRHmAnyB0a59L_mnlSQU3UwcfHkWPO71EuuVDAa4AFmWP0_K",
+            "0Q1E0I9tkmKGdrtQynenAyXLIBo3OLwzdtVmxGhuJVWlFV2glFt9yZ5eyXU30F6RbtyNkAx95TtF",
+            "s3KKq76uhwRVapURBxRf7gRCJ9CAcrzWLvEe_62nkftYTYD3Melb0ceV3tcjKypndFN5QgLKWnS-",
+            "jz8gXbrOQCByuYqwAk9Qxcfs_F1MfyDdoUpgJb08HpmtL62Y3wvtgyiywVahwSTTkaV9LbZDSVuY",
+            "YX2hiGF6Ppo_VfhdAieYXa504QnobdFKAoDveH5l2JRVnCRZJPVuxQd2RJZW4gEQs-7lm7Y7sB44",
+            "3vDZT_AYg-pRoQL9GLeIgul_Bz0UA1KeTLhqlaU14jbsi3IM0YEB3H2lvxgoIn6kGPDaqltd8FFo",
+            "KdLU7xXyMjU4ZI17zCfdg2IvlOF9KLlbBnIOL4e5mzJbayIqUiNlevSB4ozLvfq_bDxWKBD0ugeS",
+            "nmkIMjsstuzQX1rkMQZWA50EAXNFnW_0w7jSqUXpDxOWRg7nXmL_DRj0l5RD80GZzn3jwt7nGvhE",
+            "MTUx5QP2fzoofHt9psWXGvccsYYxXKyUtESqgVCO3gMVAVJ5CFCM",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "RS384",
+        jkt: "Ao7coAY_B8S6_RLlC4W9Dr7-OqqPl0zWHQ7Yf03S-rk",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJSUzM4NCIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsIm4iOiIy",
+            "YmlXc2FtTk5URnpfSTVfQUI0Ymx2M0RhSkdUWTcteDhZWkJ1d1p6OFhlc2dnNl9zbXdjTXcycUJY",
+            "bzNaYk95eWRPQkN4ZG9wUVdURjV2MlcybjljMHlwdEdkdXNrR0JhVWozOVFhN05STUNGeHhUQzZr",
+            "aUxIdVM0TG54NDMtR1gtd0pVSmlCWTVMVVptcjBpcHZKUWZKM2tkREsya1VLMnJSdTRmMzYxQUhI",
+            "a3F3MGJ0eFhPbDlmcHoweDVfQkxRS2ludXJPMllkd3ByMHN1a2QwczFkZGxVck1QMkZ4MjU3VzN0",
+            "ZXpRZTR5WWM1cU0zazRJZFdCYkxFZDZ1TlpOQzFvaGhyMnhuRW1lNEhBY1BQZE9KaU9vVDZ6bVkx",
+            "SlFkX0g3T0prSHh5MDljN1ZjVTAyRW9FZ2s3RHRvS3NxSk1jQ2htVDBfbWNieTJNYmRCWjYwUFEi",
+            "LCJlIjoiQVFBQiJ9fQ.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3JzLmV4YW1wbGUuY29tL",
+            "2FwaSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTlJaUtDQXFrc21RRW8iL",
+            "CJub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6IjgxNjdlZWE5LThjMDItN",
+            "DQ0Ny1hZjNlLTVmODhlYTc3OTE3YSIsImlhdCI6MTc5NjM3MDkzNn0.0BR9m8L3D3ocAm_HgLiGv",
+            "9QgmxwPOvY41SChaUncqk2uGJy1g-WLuKnPk_hWZjrnYmf9mj-uUxHhTI_Acx4A-Y2BG-CfLHUo_",
+            "yrmmC0CTQ0uTnmbh1NrivbFDuzPXLpcps72xQM5unSAhxaOhYr03Fdz5UrbpAZ_RXyoFKSXbBvHL",
+            "NqROs4x1HBD3U81s0LUGvfh0MJx2bc9jNfc6OEH3KzB14e9UkK54w1W4KRxi6Ve5td7X5MX0R36d",
+            "YveFT2KQYeGFhtZcEONnWfD4Behjhh3QSCU6m13t7F7O9MMMoy07SVkDFP2GGl_BDzOhauSdOfXM",
+            "a-YXBlLMaQehwLTcw",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "RS512",
+        jkt: "lGWdqsIpOGc4jAS8sppwGGO6RJhTzQ9EEacJqGcQGK8",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJSUzUxMiIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6IlJTQSIsIm4iOiJp",
+            "RzN2TmFhbVJpN2xsMlh3SHNIa0tHNU55QThfejZnb18wbXUtZ3Z5YS02WDhGWkctVmdsbUVqUUky",
+            "U25ldVVzOEJMOFZGQmt4c0drYUQ1Z24tcG54MnJ2NXVyT0FQQTdTejFldEp0UklDclpLdmdjOHdK",
+            "WV9OS1pCVlhMTjlUMWtSQzNnRkNybzZBMkJ4ZXprckNLQnBUWDNfaXBscnFoaXJYSm5vQUpyVU53",
+            "MEJXWTIzeTdtalpQbFZZZEJ6Y28zSU9RaTJFSTlnSnpGWHNYeXY1ZjhseVcwcDJMazc3MEVmbEt2",
+            "VGMycVBxa1dGY0dTckM3bWxIcXNHUGZLZjBYVGljZTN0SWFMRUNxWXVzRmVEeE1HMnhWRUJueE9z",
+            "TW1vNzZOYXlBQ2pBVU80ek9wbVB0Nmc4NmZnT3gyT3AxRmM5dVF0TFA2aHJZbElNWE9yeE01aGVt",
+            "c1A1RFVndFhOTURKZ1VSQlVURDB3bHQzREZHRlFXejJneXQtcnRKNnE1MEpVelBrVmhPZHJPWlp5",
+            "QnN6LU9oNHhSWDFMWldpZ09pZ3JGR1lhc194S1VTcE11ZkpQTVlma0hIcEkzQUo5Y3BVeFgwU1F5",
+            "SDFZQV95eXdwZGtmcS1kRVpVR3hZOThQUmd3VWEzM0NvYTRDMzZWakdGX0hrMG15WVB3Nkdza2Vk",
+            "ZUFiV0RNTTl0bmFiN1F5aVFxMjZOV2xzUkhWYUxfT3RHeXVRdzk0OEMyaFZhdlFlSDg5UWtMbEoz",
+            "NzNJTGtiX2VGenVTU1l2UGxsMFJsQ1JaMXFsa0dJZlhyZ2JpNXRWQS1GbnpRWnNNeWFYYlFQOHE0",
+            "QWF5c2pyWVh3ek5GY0VOdnVOSmpRUlN4ZzVWLVhjbi1yWlpURVhOTXdhZHdDM3VzNTU5aXlaMCIs",
+            "ImUiOiJBUUFCIn19.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3JzLmV4YW1wbGUuY29tL2F",
+            "waSIsImF0aCI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTlJaUtDQXFrc21RRW8iLCJ",
+            "ub25jZSI6ImV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6Ijc2YWM0MTNkLTQwMTgtNDV",
+            "lNy1hYWNkLWI0ZWVmZmFkZDgwNyIsImlhdCI6MTc5NjM3MDkzNn0.SNdjPNXK1_EST-3H3GTuY6k",
+            "gGTo8l_nDdlbn1QVmF_eEk4tABZ1xi5lLnEh78N55b6RmOqI59wM244TKWz0EgMDv8EfXwt8dMk_",
+            "GDBrsQMuBFSM03094dRLTDSnvaZnX9ao99ZLDT3NLYXYO7lQwuPdFTuPwhwtKvLbl4F5Op-u6nTB",
+            "jMkIv2dUdxSFOs-xOmHflOcD1BP0e26d2AsuUhs-ooSnsll4uGhHkUxyxFTPcWkqAqoRpoTzDZmS",
+            "_lmediBx7YYYCOoLwU2dV_TgYdDbW9tDxs-r8BooPgRHxWajIlcV5WHZZHfqxYXvUXkahWIDKO6B",
+            "9L6xqIUFB9xyBUhs0auHpDr7q6R6cRLgnJqxbxmxByMKpJAj3D6OJW4uR8pSMQfSQqwg3oyCzFca",
+            "ujXAmIQarME-ef145y0zTUCdDnHX-c8xIE8svom7Yr4v2gd3IbB5fm1z39lAdyfwm4ATLQVk4yyO",
+            "dJBtWtMaArXrWjyCtOPRKAxPUqZaRzLxG2dmgKUuLAPfJSC0mHuSHS59C-4RHRBfKDvzsj9KMQAy",
+            "Yo7lVH7P9FvD-9O258JmSW3GbWwRUV2m8ZeNtDGO3mwa_xrjl-swMmxmyJG9IT4BYgaY2D5_5stM",
+            "KJvrYoQwIFbjDQQB71d0uvmsmytIckXSFW5PiU2yxmG6ntWg56Jc",
+        ),
+    },
+    Vector {
+        lib: "jose",
+        alg: "EdDSA",
+        jkt: "53bPyTOyTqJ55CcEMFMp2bXoqiaqScErpGBMzXTNqVk",
+        method: "GET",
+        uri: "https://rs.example.com/api?page=2",
+        with_token: true,
+        proof: concat!(
+            "eyJhbGciOiJFZERTQSIsInR5cCI6ImRwb3Arand0IiwiandrIjp7Imt0eSI6Ik9LUCIsImNydiI6",
+            "IkVkMjU1MTkiLCJ4IjoiOWJTdmdkOGsxSG1heHBieUc4SnJBaklBemZBd1Y2SE40M0Q1RzdGR2Zu",
+            "ayJ9fQ.eyJodG0iOiJHRVQiLCJodHUiOiJodHRwczovL3JzLmV4YW1wbGUuY29tL2FwaSIsImF0a",
+            "CI6ImZVSHlPMnIyWjNEWjUzRXNOcldCYjB4V1hvYU55NTlJaUtDQXFrc21RRW8iLCJub25jZSI6I",
+            "mV5SjdTX3pHLmV5SkgwLVouSFg0dy03diIsImp0aSI6IjQwMzlkMmYwLWFhYjMtNDA4YS1hYmYyL",
+            "TUyY2FhNTVkYzY4MiIsImlhdCI6MTc5NjM3MDkzNn0.jQrtiVAmg8UCDkz0Vueu1MQS-j6OA0Q0g",
+            "fs_J6S85GBceyd02mvmsRKp5ZON23Rpe49TGI9GUQbUGoHAkPbCDw",
+        ),
+    },
+];
+const PANVA_IAT: u64 = 1_796_370_936;
+
+#[tokio::test]
+async fn proofs_from_panvas_dpop_and_jose_verify() {
+    let mut algs: Vec<&str> = PANVA_VECTORS.iter().map(|v| v.alg).collect();
+    algs.sort_unstable();
+    algs.dedup();
+    let mut all: Vec<&str> = Algorithm::all().iter().map(|a| a.name()).collect();
+    all.sort_unstable();
+    assert_eq!(algs, all);
+    let verifier = pinned(PANVA_IAT);
+    for v in PANVA_VECTORS {
+        let mut request = Request::new(v.method, v.uri, [v.proof]);
+        if v.with_token {
+            request = request.with_access_token(ACCESS_TOKEN, v.jkt);
+        }
+        let verified = verifier
+            .verify(&request)
+            .await
+            .unwrap_or_else(|e| panic!("{} {}: {e:?}", v.lib, v.alg));
+        assert_eq!(verified.algorithm().name(), v.alg, "{}", v.lib);
+        assert_eq!(verified.jkt(), v.jkt, "{} {}", v.lib, v.alg);
+    }
+}
+
 #[tokio::test]
 async fn dpop_key_proofs_round_trip() {
     let key = DpopKey::generate().unwrap();
