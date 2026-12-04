@@ -1,6 +1,6 @@
 [package]
 name = "oauth-dpop"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 # sha2 0.11 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
 rust-version = "1.88"
@@ -11,9 +11,6 @@ readme = "README.md"
 keywords = ["oauth", "dpop", "oauth2", "jwt", "rfc9449"]
 categories = ["authentication", "web-programming"]
 include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
-# crates.io sets up trusted publishing only for a crate that exists: the
-# first version is published by hand, and this line goes in that release.
-publish = false
 
 [features]
 # `DpopHttpClient`, a wrapper for the `oauth2` crate's HTTP clients.
