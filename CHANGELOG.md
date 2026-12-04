@@ -29,6 +29,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all accept, rotated on successful responses.
 - The traits use native `async fn`; `DynReplayStore` and `DynNoncePolicy`
   allow choosing an implementation at run time.
+- `tower` feature: `tower::DpopLayer`, a tower layer for resource servers
+  (axum, tonic, hyper). A `TokenBinding` the server supplies validates the
+  access token and says which key it is bound to; the layer checks the
+  proof against that key and puts an `Authenticated` with the principal in
+  the request's extensions. Refused requests get the responses of RFC 9449
+  sections 7.1, 7.2 and 9: `401` with `WWW-Authenticate: DPoP` and
+  `invalid_token`, `invalid_dpop_proof` or `use_dpop_nonce` plus
+  `DPoP-Nonce`, and `400 invalid_request` for more than one
+  `Authorization` header. Scheme names are case-insensitive. Bearer tokens
+  can be accepted alongside (`accept_bearer`), and a DPoP-bound token sent
+  as `Bearer` is then refused. The URI clients sign comes from a
+  configured external URL; `Forwarded` and `X-Forwarded-*` count only with
+  `trust_forwarded_headers`. A new nonce from the nonce policy goes out in
+  `DPoP-Nonce` with `Cache-Control: no-store` on successful responses.
 
 ### Fixed
 

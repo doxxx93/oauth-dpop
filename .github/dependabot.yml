@@ -17,6 +17,14 @@ updates:
       # `oauth2` feature).
       - dependency-name: oauth2
         update-types: ["version-update:semver-major"]
+      # `DpopLayer` and `DpopService` implement tower's `Layer` and
+      # `Service` over `http` requests and responses (the `tower` feature).
+      - dependency-name: http
+        update-types: ["version-update:semver-major"]
+      - dependency-name: tower-layer
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: tower-service
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       # Dev-dependency kept at the reqwest that oauth2 5.0 uses.
       - dependency-name: reqwest
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
