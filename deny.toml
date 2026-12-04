@@ -1,0 +1,26 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# RustSec vulnerabilities and unsound advisories are errors by default.
+# Unmaintained crates fail too.
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+# Add licenses here as dependencies need them, with the reason.
+allow = [
+    "MIT",
+    "Apache-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

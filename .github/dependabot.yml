@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week before adopting a new release, in case it was compromised.
+    cooldown:
+      default-days: 7
+    # Public dependencies go in `ignore` for major (and, for 0.x, minor)
+    # bumps once the API exposes them; see CLAUDE.md.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week before adopting a new release, in case it was compromised.
+    cooldown:
+      default-days: 7

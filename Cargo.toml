@@ -1,0 +1,24 @@
+[package]
+name = "oauth-dpop"
+version = "0.0.0"
+edition = "2024"
+# jsonwebtoken 12 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
+rust-version = "1.88"
+description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449): proof creation and verification, with oauth2 and tower integrations"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/doxxx93/oauth-dpop"
+readme = "README.md"
+keywords = ["oauth", "dpop", "oauth2", "jwt", "rfc9449"]
+categories = ["authentication", "web-programming"]
+include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+# Not on crates.io yet. Remove when the release workflow is added.
+publish = false
+
+[dependencies]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
