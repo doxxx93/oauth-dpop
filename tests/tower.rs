@@ -538,6 +538,63 @@ async fn proof_failures_are_invalid_dpop_proof() {
 }
 
 #[tokio::test]
+async fn dot_segments_cannot_leave_the_prefix() {
+    // A proof for /admin would match /v1/../admin after normalization
+    // (RFC 3986 section 6.2.2.3), while the inner service sees the path
+    // as sent.
+    let client = client();
+    let layer = DpopLayer::new(
+        Verifier::new(),
+        tokens(&client),
+        "https://api.example.com/v1",
+    )
+    .unwrap();
+    for path in ["/../admin", "/%2e%2e/admin", "/x/../../admin"] {
+        let response = send(
+            &layer,
+            dpop_request(&client, "https://api.example.com/admin", path, "bound"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert!(
+            www_authenticate(&response).contains(r#"error="invalid_request""#),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn paths_as_http_stacks_deliver_them() {
+    let client = client();
+    let layer = layer(&client);
+    // Raw UTF-8, which http::Uri and hyper pass through, is the URI of its
+    // percent-encoded form (RFC 3987 section 3.1).
+    let response = send(
+        &layer,
+        dpop_request(
+            &client,
+            "https://api.example.com/caf%C3%A9",
+            "/caf\u{e9}",
+            "bound",
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // An absolute-form request target with a query and no path.
+    let response = send(
+        &layer,
+        dpop_request(
+            &client,
+            "https://api.example.com/",
+            "https://api.example.com?x=1",
+            "bound",
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_external_url_and_its_path_prefix() {
     let client = client();
     let layer = DpopLayer::new(

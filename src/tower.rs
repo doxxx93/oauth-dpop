@@ -83,6 +83,7 @@
 //! nested router needs that prefix in its external URL (or goes on the
 //! outer router).
 
+use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -836,7 +837,9 @@ impl Config {
     /// The URI the client addressed: the external scheme, host and path
     /// prefix, then the request's path and query.
     fn target_uri(&self, parts: &Parts) -> Option<String> {
-        let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+        // The query plays no part in `htu`; `path` is `/` for an
+        // absolute-form URI with an empty path.
+        let path = parts.uri.path();
         if !path.starts_with('/') {
             return None;
         }
@@ -907,7 +910,7 @@ fn last_forwarded_element(headers: &HeaderMap) -> Result<Reported, ()> {
         let mut rest = field.to_str().map_err(|_| ())?.as_bytes();
         loop {
             // One element: pairs separated by `;`.
-            let mut names: Vec<String> = Vec::new();
+            let mut names = HashSet::new();
             let (mut proto, mut host) = (None, None);
             loop {
                 rest = rest.trim_ascii_start();
@@ -915,15 +918,14 @@ fn last_forwarded_element(headers: &HeaderMap) -> Result<Reported, ()> {
                     let (name, after) = take_token(rest)?;
                     let (value, after) = take_value(after.strip_prefix(b"=").ok_or(())?)?;
                     let name = name.to_ascii_lowercase();
-                    if names.contains(&name) {
-                        return Err(());
-                    }
                     match name.as_str() {
                         "proto" => proto = Some(value),
                         "host" => host = Some(value),
                         _ => {}
                     }
-                    names.push(name);
+                    if !names.insert(name) {
+                        return Err(());
+                    }
                     rest = after.trim_ascii_start();
                 }
                 match rest.split_first() {

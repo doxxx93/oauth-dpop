@@ -24,8 +24,10 @@ pub enum VerifyError {
     /// nonce in a `DPoP-Nonce` header so the client can retry with it.
     UseNonce(String),
     /// The request URI given to the verifier is not an absolute `http` or
-    /// `https` URI with a host and no user information. This is a mistake
-    /// on the server side, not in the proof.
+    /// `https` URI with a host and no user information, which is a mistake
+    /// on the server side, or its path has a `.` or `..` segment, which a
+    /// client does not send (RFC 3986 section 5.2.4) and the server would
+    /// route differently from what was checked.
     InvalidRequestUri,
     /// The replay store or the nonce policy failed, or the replay store is
     /// full. The proof could not be checked; answer `503 Service

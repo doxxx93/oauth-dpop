@@ -44,8 +44,9 @@ pub(crate) fn origin(uri: &str) -> Option<String> {
 /// The query and fragment are not looked at, so characters outside RFC
 /// 3986 there (`?q=a|b`, which `http::Uri` and reqwest send as is) do not
 /// matter. In the path, such characters other than `\` are
-/// percent-encoded, so `/a|b` is `/a%7Cb`; `\` is refused, since WHATWG
-/// URL parsers read it as `/`.
+/// percent-encoded, so `/a|b` is `/a%7Cb` and `/café` is `/caf%C3%A9`
+/// (RFC 3987 section 3.1); `\` is refused, since WHATWG URL parsers read
+/// it as `/`.
 ///
 /// Returns `None` for anything else, including URIs with user
 /// information, which a recipient "SHOULD ... treat ... as an error"
@@ -63,8 +64,10 @@ pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
         _ => return None,
     };
     let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    // Visible ASCII but `\` in the path; is_host_port checks the authority.
-    if !is_host_port(authority) || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
+    // Visible ASCII but `\`, or non-ASCII, in the path; is_host_port checks
+    // the authority.
+    let path_byte = |b: u8| (b.is_ascii_graphic() && b != b'\\') || !b.is_ascii();
+    if !is_host_port(authority) || !path.bytes().all(path_byte) {
         return None;
     }
     let (host, port) = match authority.rfind(':') {
@@ -92,6 +95,21 @@ pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
         normalized.push_str(&remove_dot_segments(&decoded));
     }
     Some(normalized)
+}
+
+/// Whether the path of `uri` has a `.` or `..` segment, also spelled with
+/// `%2E`. A server routes on the path as sent, while `normalize_htu`
+/// removes dot segments (RFC 3986 section 6.2.2.3), so a request URI with
+/// them would be checked as one resource and served as another.
+#[cfg(feature = "verifier")]
+pub(crate) fn has_dot_segment(uri: &str) -> bool {
+    let uri = without_query(uri);
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let path = rest.find('/').map_or("", |slash| &rest[slash..]);
+    path.split('/').any(|segment| {
+        let dots = segment.to_ascii_lowercase().replace("%2e", ".");
+        dots == "." || dots == ".."
+    })
 }
 
 /// Appends `s` to `out` with percent-encoded unreserved characters decoded
@@ -224,14 +242,10 @@ fn without_query(uri: &str) -> &str {
 /// addresses). IPvFuture literals and zone IDs are not taken.
 pub(crate) fn is_host_port(host_port: &str) -> bool {
     let (host_ok, port) = match host_port.strip_prefix('[') {
+        // IP-literal, of which only IPv6address (RFC 4291 section 2.2, as
+        // std parses it): no zone ID, no IPvFuture.
         Some(literal) => match literal.split_once(']') {
-            Some((address, port)) => (
-                address.contains(':')
-                    && address
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.'),
-                port,
-            ),
+            Some((address, port)) => (address.parse::<std::net::Ipv6Addr>().is_ok(), port),
             None => return false,
         },
         None => {
@@ -362,6 +376,13 @@ mod tests {
             "https://[::1]x/",
             "https://[::1%25eth0]/",
             "https://a[b]/",
+            // Brackets with hex digits, colons and dots that are no IPv6
+            // address (RFC 3986 section 3.2.2).
+            "https://[:]/",
+            "https://[.:.]/",
+            "https://[1.2.3.4:]/",
+            "https://[1:2:3:4:5:6:7:8:9:a]/",
+            "https://[v1.x]/",
         ] {
             assert_eq!(htu(uri), Err(Error::InvalidUri), "{uri}");
             assert_eq!(origin(uri), None, "{uri}");
@@ -443,6 +464,11 @@ mod tests {
             ("http://[::1]:8080/a", "http://[::1]:8080/a"),
             ("http://[::1]/a", "http://[::1]/a"),
             ("http://[::A]:80/", "http://[::a]/"),
+            (
+                "https://[2001:DB8::1]:8443/a",
+                "https://[2001:db8::1]:8443/a",
+            ),
+            ("https://[::ffff:192.0.2.1]/", "https://[::ffff:192.0.2.1]/"),
             // Query and fragment are ignored (RFC 9449 section 4.3, check 9).
             ("https://s.example/a?b=c#d", "https://s.example/a"),
             ("https://s.example?b", "https://s.example/"),
@@ -483,7 +509,6 @@ mod tests {
             r"https://evil.example\@good.example/",
             "https://s.example/a b",
             r"https://s.example/a\b",
-            "https://s.example/\u{e9}",
             "https://s.example:8443:443/",
             "https://[evil]/",
         ] {
@@ -505,8 +530,39 @@ mod tests {
                 "https://s.example/{x}^`\"",
                 "https://s.example/%7Bx%7D%5E%60%22",
             ),
+            // Raw UTF-8 in the path, which http::Uri and hyper accept, is
+            // its percent-encoded form (RFC 3987 section 3.1).
+            ("https://s.example/caf\u{e9}", "https://s.example/caf%C3%A9"),
+            ("https://s.example/caf%c3%a9", "https://s.example/caf%C3%A9"),
+            // An absolute-form URI with a query and no path.
+            ("https://s.example?x=1", "https://s.example/"),
         ] {
             assert_eq!(normalize_htu(uri).as_deref(), Some(normalized), "{uri}");
+        }
+    }
+
+    #[cfg(feature = "verifier")]
+    #[test]
+    fn dot_segments() {
+        for uri in [
+            "https://s.example/..",
+            "https://s.example/../admin",
+            "https://s.example/a/./b",
+            "https://s.example/a/%2e%2E/b",
+            "https://s.example/%2E",
+            "https://s.example/a/..?x",
+        ] {
+            assert!(has_dot_segment(uri), "{uri}");
+        }
+        for uri in [
+            "https://s.example/",
+            "https://s.example/a.b/...",
+            "https://s.example/.well-known/x",
+            "https://s.example/a?x=/../",
+            "https://s.example/a#/../",
+            "https://s.example",
+        ] {
+            assert!(!has_dot_segment(uri), "{uri}");
         }
     }
 
