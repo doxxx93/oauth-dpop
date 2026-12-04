@@ -5,13 +5,18 @@
 //! server accepts the token only together with a valid proof made with the
 //! key the token is bound to, so a leaked token alone is useless.
 //!
-//! This crate covers the client side:
+//! On the client side:
 //!
 //! - [`DpopKey`] holds the key and creates proofs.
 //! - [`ProtectedResourceAuth`] makes the headers for requests to protected resources
 //!   and follows the nonces resource servers send.
 //! - With the `oauth2` feature, [`oauth2::DpopHttpClient`] adds proofs to
 //!   the [`oauth2`](::oauth2) crate's token requests.
+//!
+//! On the server side, with the `verifier` feature:
+//!
+//! - [`verifier::Verifier`] checks proofs at token endpoints and protected
+//!   resources, with replay detection and server nonces.
 //!
 //! [RFC 9449]: https://www.rfc-editor.org/rfc/rfc9449
 
@@ -24,6 +29,8 @@ mod syntax;
 
 #[cfg(feature = "oauth2")]
 pub mod oauth2;
+#[cfg(feature = "verifier")]
+pub mod verifier;
 
 pub use error::Error;
 pub use key::DpopKey;

@@ -17,8 +17,17 @@ The client side (0.1) works:
 
 It is tested against the RFC 9449 examples, against Keycloak 26.4 and 26.8
 (`tests/keycloak.rs`), and against Bluesky, whose servers require DPoP
-nonces (`examples/bluesky.rs`). The verifier and the tower layer for
-resource servers come next.
+nonces (`examples/bluesky.rs`).
+
+The server side is in progress, unreleased:
+
+- The `verifier` feature: `Verifier`, the checks of RFC 9449 section 4.3
+  for token endpoints and protected resources, with replay detection and
+  server nonces. It accepts ES256/384/512, PS256/384/512, RS256/384/512
+  and Ed25519, and is tested against the RFC examples and proofs signed by
+  OpenSSL for every algorithm.
+
+A tower layer for resource servers comes next.
 
 ## Install
 
