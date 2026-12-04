@@ -15,9 +15,10 @@ Not on crates.io yet. The client side (0.1) works:
 - The `oauth2` feature: `DpopHttpClient`, which adds proofs to the `oauth2`
   crate's token requests and retries on `use_dpop_nonce`.
 
-It is tested against the RFC 9449 examples and against Keycloak 26.4 and
-26.8 (`tests/keycloak.rs`). The verifier and the tower layer for resource
-servers come next.
+It is tested against the RFC 9449 examples, against Keycloak 26.4 and 26.8
+(`tests/keycloak.rs`), and against Bluesky, whose servers require DPoP
+nonces (`examples/bluesky.rs`). The verifier and the tower layer for
+resource servers come next.
 
 ## License
 
