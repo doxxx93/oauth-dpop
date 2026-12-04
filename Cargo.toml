@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 # sha2 0.11 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
 rust-version = "1.88"
-description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449): proof creation and verification, with oauth2 and tower integrations"
+description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449) for clients: proofs, protected resource requests and a wrapper for the oauth2 crate"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/doxxx93/oauth-dpop"
 readme = "README.md"
