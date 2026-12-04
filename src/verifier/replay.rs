@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use super::BoxError;
 
 /// A proof to record in a [`ReplayStore`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ReplayEntry {
     /// SHA-256 of the proof's normalized `htu` and its `jti`. RFC 9449
@@ -77,10 +77,18 @@ pub trait ReplayStore: Send + Sync {
     fn insert(&self, entry: ReplayEntry) -> impl Future<Output = Result<bool, BoxError>> + Send;
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl<T: ReplayStore> sealed::Sealed for T {}
+
 /// The dyn-compatible form of [`ReplayStore`], implemented for every
 /// `ReplayStore`. `Arc<dyn DynReplayStore>` and `Box<dyn DynReplayStore>`
 /// are replay stores.
-pub trait DynReplayStore: Send + Sync {
+///
+/// It is sealed: implement [`ReplayStore`] instead.
+pub trait DynReplayStore: sealed::Sealed + Send + Sync {
     /// [`ReplayStore::insert`], with the future boxed.
     fn insert_boxed(
         &self,

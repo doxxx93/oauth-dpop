@@ -9,9 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use http::request::Parts;
 use http::{HeaderValue, Response, StatusCode, header};
 use oauth_dpop::tower::{
-    Authenticated, DpopLayer, DynTokenBinding, ProxyHeaders, TokenBinding, TokenError, ValidToken,
+    Authenticated, DpopLayer, DynTokenValidator, ProxyHeaders, TokenError, TokenValidator,
+    ValidToken,
 };
 use oauth_dpop::verifier::{
     Algorithm, BoxError, HmacNonces, NoncePolicy, ReplayEntry, ReplayStore, Verifier,
@@ -32,10 +34,14 @@ struct Tokens {
     jkt: String,
 }
 
-impl TokenBinding for Tokens {
+impl TokenValidator for Tokens {
     type Principal = String;
 
-    async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+    async fn validate(
+        &self,
+        access_token: &str,
+        _: &Parts,
+    ) -> Result<ValidToken<String>, TokenError> {
         match access_token {
             "bound" => Ok(ValidToken::bound("alice".to_owned(), self.jkt.clone())),
             "other-key" => Ok(ValidToken::bound("bob".to_owned(), RFC_JKT)),
@@ -70,7 +76,7 @@ async fn send<B, R, N>(
     request: http::Request<String>,
 ) -> Response<String>
 where
-    B: TokenBinding + 'static,
+    B: TokenValidator + 'static,
     R: ReplayStore + 'static,
     N: NoncePolicy + 'static,
 {
@@ -705,16 +711,54 @@ async fn a_failing_replay_store_is_unavailable() {
 }
 
 #[tokio::test]
-async fn a_dyn_binding_works() {
+async fn a_dyn_validator_works() {
     let client = client();
-    let binding: Arc<dyn DynTokenBinding<String>> = Arc::new(tokens(&client));
-    let layer = DpopLayer::new(Verifier::new(), binding, EXTERNAL).unwrap();
+    let validator: Arc<dyn DynTokenValidator<String>> = Arc::new(tokens(&client));
+    let layer = DpopLayer::new(Verifier::new(), validator, EXTERNAL).unwrap();
     let response = send(
         &layer,
         dpop_request(&client, "https://api.example.com/a", "/a", "bound"),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// Takes `bound` tokens everywhere except under `/admin`, as a validator
+/// that checks the audience a path expects would.
+struct ByPath(Tokens);
+
+impl TokenValidator for ByPath {
+    type Principal = String;
+
+    async fn validate(
+        &self,
+        access_token: &str,
+        request: &Parts,
+    ) -> Result<ValidToken<String>, TokenError> {
+        if request.uri.path().starts_with("/admin") {
+            return Err(TokenError::Invalid);
+        }
+        self.0.validate(access_token, request).await
+    }
+}
+
+#[tokio::test]
+async fn the_validator_sees_the_request() {
+    let client = client();
+    let layer = DpopLayer::new(Verifier::new(), ByPath(tokens(&client)), EXTERNAL).unwrap();
+    let response = send(
+        &layer,
+        dpop_request(&client, "https://api.example.com/items", "/items", "bound"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send(
+        &layer,
+        dpop_request(&client, "https://api.example.com/admin", "/admin", "bound"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(www_authenticate(&response).contains(r#"error="invalid_token""#));
 }
 
 #[tokio::test]
