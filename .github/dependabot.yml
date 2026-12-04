@@ -9,6 +9,10 @@ updates:
       default-days: 7
     # Public dependencies go in `ignore` for major (and, for 0.x, minor)
     # bumps once the API exposes them; see CLAUDE.md.
+    ignore:
+      # `DpopKey::to_pkcs8_pem` returns `zeroize::Zeroizing`.
+      - dependency-name: zeroize
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

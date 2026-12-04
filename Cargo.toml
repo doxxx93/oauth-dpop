@@ -2,7 +2,7 @@
 name = "oauth-dpop"
 version = "0.0.0"
 edition = "2024"
-# jsonwebtoken 12 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
+# sha2 0.11 needs 1.88. Keep in sync with the `msrv` job in ci.yml.
 rust-version = "1.88"
 description = "OAuth 2.0 Demonstrating Proof of Possession (DPoP, RFC 9449): proof creation and verification, with oauth2 and tower integrations"
 license = "MIT OR Apache-2.0"
@@ -15,6 +15,12 @@ include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APAC
 publish = false
 
 [dependencies]
+base64ct = { version = "1.8.3", features = ["alloc"] }
+getrandom = "0.4.3"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pem", "std"] }
+serde_json = "1.0.154"
+sha2 = { version = "0.11.3", default-features = false }
+zeroize = "1.9.2"
 
 [lints.rust]
 missing_docs = "warn"
