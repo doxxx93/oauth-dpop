@@ -58,6 +58,7 @@ required-features = ["tower"]
 
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints.rust]
 missing_docs = "warn"

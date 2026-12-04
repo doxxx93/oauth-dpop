@@ -23,6 +23,8 @@
 //!
 //! [RFC 9449]: https://www.rfc-editor.org/rfc/rfc9449
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 mod challenge;
 mod error;
 mod key;
@@ -40,3 +42,8 @@ pub mod verifier;
 pub use error::Error;
 pub use key::DpopKey;
 pub use resource::{ProtectedResourceAuth, ResourceHeaders};
+
+// Compiles the examples in README.md.
+#[cfg(all(doctest, feature = "oauth2", feature = "tower"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

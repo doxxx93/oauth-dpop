@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DPoP-Nonce` with `Cache-Control: no-store` on successful responses.
 - `examples/axum.rs`: an axum resource server with `DpopLayer` and server
   nonces, and a client that calls it.
+- The documentation on docs.rs marks the items each feature adds, and the
+  README shows the client, resource server and authorization server sides.
 
 ### Fixed
 
