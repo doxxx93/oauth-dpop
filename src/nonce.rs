@@ -3,6 +3,9 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::{challenge, syntax};
 
+/// How many servers' nonces a cache keeps before it starts over.
+const MAX_ORIGINS: usize = 64;
+
 /// The latest `DPoP-Nonce` of each server, keyed by origin.
 ///
 /// RFC 9449 section 8: "clients need to keep only one nonce value", and
@@ -29,7 +32,15 @@ impl NonceCache {
         if !syntax::is_nonce(nonce) {
             return false;
         }
-        self.lock().insert(origin, nonce.to_owned());
+        let mut nonces = self.lock();
+        // Servers chosen by someone else (links in responses, say) must not
+        // grow the cache without bound. Forgetting nonces costs at most one
+        // extra round trip per server (RFC 9449 section 8: the situation
+        // "is also self-correcting").
+        if nonces.len() >= MAX_ORIGINS && !nonces.contains_key(&origin) {
+            nonces.clear();
+        }
+        nonces.insert(origin, nonce.to_owned());
         true
     }
 
@@ -210,5 +221,24 @@ mod tests {
             ],
             Some(NONCE),
         ));
+    }
+
+    #[test]
+    fn cache_size_is_bounded() {
+        let cache = NonceCache::default();
+        for i in 0..MAX_ORIGINS {
+            assert!(cache.store(&format!("https://s{i}.example/"), NONCE));
+        }
+        assert_eq!(cache.lock().len(), MAX_ORIGINS);
+        // A known server updates in place.
+        assert!(cache.store("https://s0.example/", "newer"));
+        assert_eq!(cache.lock().len(), MAX_ORIGINS);
+        // One more server starts over.
+        assert!(cache.store("https://another.example/", NONCE));
+        assert_eq!(cache.lock().len(), 1);
+        assert_eq!(
+            cache.get("https://another.example/x").as_deref(),
+            Some(NONCE)
+        );
     }
 }

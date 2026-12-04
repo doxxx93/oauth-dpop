@@ -223,6 +223,24 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_uri_that_http_clients_read_differently() {
+        // reqwest's WHATWG parser sends this to evil.example; a nonce from
+        // good.example must not go there (RFC 9449 section 9).
+        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        assert!(!auth.observe_response(
+            r"https://evil.example\@good.example/api",
+            200,
+            [""; 0],
+            Some("evil-nonce"),
+        ));
+        assert!(matches!(
+            auth.headers("GET", r"https://evil.example\@good.example/api", TOKEN),
+            Err(Error::InvalidUri)
+        ));
+        assert!(auth.nonces.get("https://good.example/api").is_none());
+    }
+
+    #[test]
     fn debug_redacts_the_access_token() {
         let auth = ResourceAuth::new(DpopKey::generate().unwrap());
         let headers = auth.headers("GET", URI, TOKEN).unwrap();

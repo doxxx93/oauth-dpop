@@ -6,7 +6,8 @@ use std::fmt;
 pub enum Error {
     /// The private key is not a PKCS#8 PEM P-256 key.
     InvalidKey,
-    /// The URI is not an absolute `http` or `https` URI.
+    /// The URI is not an absolute `http` or `https` URI with a host, or it
+    /// has characters RFC 3986 does not allow in a URI.
     InvalidUri,
     /// The HTTP method is not a method token (RFC 9110 section 9.1).
     InvalidMethod,

@@ -133,8 +133,12 @@ impl DpopKey {
     ///
     /// - `method` is the request method, such as `POST`. It goes in `htm`
     ///   as given; HTTP methods are case-sensitive.
-    /// - `uri` is the absolute request URI. Its query and fragment are
-    ///   dropped for `htu`.
+    /// - `uri` is the absolute `http` or `https` request URI, as the HTTP
+    ///   client will send it; pass a serialized URL such as
+    ///   `url::Url::as_str()`. Its user information, query and fragment are
+    ///   dropped for `htu`; scheme and host are kept as given. Characters
+    ///   RFC 3986 does not allow in a URI (spaces, `\`, non-ASCII) are
+    ///   refused, since HTTP clients would rewrite them.
     /// - `access_token` is the access token sent with the request to a
     ///   protected resource (RFC 9449 section 7). Its hash goes in `ath`.
     ///   Leave it out for requests to the token endpoint.

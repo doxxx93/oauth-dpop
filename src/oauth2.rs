@@ -91,9 +91,13 @@ where
 /// answers `400` with `use_dpop_nonce` and a new nonce, sends the request
 /// once more with a new proof carrying that nonce (RFC 9449 section 8).
 ///
-/// It implements [`AsyncHttpClient`] when the wrapped client's futures are
-/// `Send + Sync`, as `reqwest::Client`'s are outside WebAssembly, and
-/// [`SyncHttpClient`] when the wrapped client does. Proofs carry no `ath`,
+/// It implements [`SyncHttpClient`] when the wrapped client does, and
+/// [`AsyncHttpClient`] when the wrapped client implements it for every
+/// lifetime with futures that are `Send + Sync`, as `reqwest::Client` does
+/// outside WebAssembly. That rules out a client whose futures are only
+/// `Send` (a boxed `dyn Future + Send`) or borrow from their surroundings
+/// (a closure over local state): with looser bounds, rustc cannot prove the
+/// boxed future `Send`. Proofs carry no `ath`,
 /// so it is meant for requests to the authorization server, not to
 /// protected resources.
 pub struct DpopHttpClient<C> {
