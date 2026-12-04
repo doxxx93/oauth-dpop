@@ -40,8 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Authorization` header. Scheme names are case-insensitive. Bearer tokens
   can be accepted alongside (`accept_bearer`), and a DPoP-bound token sent
   as `Bearer` is then refused. The URI clients sign comes from a
-  configured external URL; `Forwarded` and `X-Forwarded-*` count only with
-  `trust_forwarded_headers`. A new nonce from the nonce policy goes out in
+  configured external URL; a proxy's `Forwarded` or `X-Forwarded-*` count
+  only with `trust_proxy_headers`, which names the one header family to
+  read and refuses a malformed `Forwarded`. A new nonce from the nonce policy goes out in
   `DPoP-Nonce` with `Cache-Control: no-store` on successful responses.
 
 ### Fixed

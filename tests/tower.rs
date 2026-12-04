@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::{HeaderValue, Response, StatusCode, header};
 use oauth_dpop::tower::{
-    Authenticated, DpopLayer, DynTokenBinding, TokenBinding, TokenError, ValidToken,
+    Authenticated, DpopLayer, DynTokenBinding, ProxyHeaders, TokenBinding, TokenError, ValidToken,
 };
 use oauth_dpop::verifier::{
     Algorithm, BoxError, HmacNonces, NoncePolicy, ReplayEntry, ReplayStore, Verifier,
@@ -570,61 +570,114 @@ async fn the_external_url_and_its_path_prefix() {
 }
 
 #[tokio::test]
-async fn forwarded_headers_count_only_when_trusted() {
+async fn proxy_headers_count_only_when_trusted() {
     let client = client();
     let internal =
         DpopLayer::new(Verifier::new(), tokens(&client), "http://internal:8080").unwrap();
-    let trusted = internal.clone().trust_forwarded_headers();
+    let forwarded = internal
+        .clone()
+        .trust_proxy_headers(ProxyHeaders::Forwarded);
+    let x_forwarded = internal
+        .clone()
+        .trust_proxy_headers(ProxyHeaders::XForwarded);
     let public = "https://public.example.com/a";
-    let with = |headers: &[(&str, &str)]| {
-        let mut request = dpop_request(&client, public, "/a", "bound");
+    let with = |uri: &str, headers: &[(&str, &[u8])]| {
+        let mut request = dpop_request(&client, uri, "/a", "bound");
         for (name, value) in headers {
             request.headers_mut().append(
                 http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
-                HeaderValue::from_str(value).unwrap(),
+                HeaderValue::from_bytes(value).unwrap(),
             );
         }
         request
     };
-    let forwarded = [(
+    let proxy_element: &[(&str, &[u8])] = &[(
         "forwarded",
-        "for=192.0.2.1;proto=https;host=public.example.com",
+        b"for=192.0.2.1;proto=https;host=public.example.com",
     )];
-    let response = send(&internal, with(&forwarded)).await;
+    let response = send(&internal, with(public, proxy_element)).await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
-        send(&trusted, with(&forwarded)).await.status(),
+        send(&forwarded, with(public, proxy_element)).await.status(),
         StatusCode::OK
     );
+    // The last element is the nearest proxy's.
+    let appended: &[(&str, &[u8])] = &[(
+        "forwarded",
+        b"host=evil.example;proto=http, for=192.0.2.1;host=\"public.example.com:443\";proto=https",
+    )];
+    assert_eq!(
+        send(&forwarded, with(public, appended)).await.status(),
+        StatusCode::OK
+    );
+    let x_headers: &[(&str, &[u8])] = &[
+        ("x-forwarded-proto", b"https"),
+        ("x-forwarded-host", b"evil.example, public.example.com"),
+    ];
+    assert_eq!(
+        send(&x_forwarded, with(public, x_headers)).await.status(),
+        StatusCode::OK
+    );
+    // With XForwardedProto the host and port stay the external URL's.
+    let proto_only = internal
+        .clone()
+        .trust_proxy_headers(ProxyHeaders::XForwardedProto);
+    let response = send(&proto_only, with("https://internal:8080/a", x_headers)).await;
+    assert_eq!(response.status(), StatusCode::OK);
 
-    // The last value is the nearest proxy's.
-    for headers in [
-        &[
-            ("x-forwarded-proto", "https"),
-            ("x-forwarded-host", "evil.example, public.example.com"),
-        ][..],
-        &[(
-            "forwarded",
-            "host=evil.example;proto=http, for=192.0.2.1;host=\"public.example.com:443\";proto=https",
-        )][..],
-    ] {
-        assert_eq!(
-            send(&trusted, with(headers)).await.status(),
-            StatusCode::OK,
-            "{headers:?}"
-        );
-    }
+    // A client's own Forwarded with an open quote would swallow the proxy's
+    // element if read leniently; here it is refused.
+    let evil = "https://evil.example/a";
+    let open_quote: &[(&str, &[u8])] = &[(
+        "forwarded",
+        b"host=evil.example;x=\", for=192.0.2.1;host=public.example.com;proto=https",
+    )];
+    let response = send(&forwarded, with(evil, open_quote)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    // A byte outside visible ASCII does not fall back to X-Forwarded-Host.
+    let obs_text: &[(&str, &[u8])] = &[
+        ("forwarded", b"host=evil.example;x=\x80"),
+        ("x-forwarded-host", b"evil.example"),
+    ];
+    let response = send(&forwarded, with(evil, obs_text)).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    // Each choice reads only its own headers: a client's Forwarded does not
+    // override the proxy's X-Forwarded-*, and the other way round.
+    let both: &[(&str, &[u8])] = &[
+        ("forwarded", b"host=evil.example;proto=https"),
+        ("x-forwarded-proto", b"https"),
+        ("x-forwarded-host", b"public.example.com"),
+    ];
+    assert_eq!(
+        send(&x_forwarded, with(evil, both)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&x_forwarded, with(public, both)).await.status(),
+        StatusCode::OK
+    );
+    let both: &[(&str, &[u8])] = &[
+        ("forwarded", b"host=public.example.com;proto=https"),
+        ("x-forwarded-host", b"evil.example"),
+    ];
+    assert_eq!(
+        send(&forwarded, with(evil, both)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
 
     // A host that would change the URI, or another scheme, is refused.
     for headers in [
-        &[("forwarded", "proto=https;host=\"public.example.com/a\"")][..],
-        &[("forwarded", "proto=https;host=\"evil@public.example.com\"")][..],
-        &[
-            ("x-forwarded-proto", "ftp"),
-            ("x-forwarded-host", "public.example.com"),
-        ][..],
+        &[(
+            "forwarded",
+            &b"proto=https;host=\"public.example.com/a\""[..],
+        )][..],
+        &[(
+            "forwarded",
+            &b"proto=https;host=\"evil@public.example.com\""[..],
+        )][..],
+        &[("forwarded", &b"proto=ftp;host=public.example.com"[..])][..],
     ] {
-        let response = send(&trusted, with(headers)).await;
+        let response = send(&forwarded, with(public, headers)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{headers:?}");
         assert!(www_authenticate(&response).contains("The request URI is not valid"));
     }
