@@ -27,7 +27,12 @@ The server side is in progress, unreleased:
   and Ed25519, and is tested against the RFC examples and proofs signed by
   OpenSSL for every algorithm.
 
-A tower layer for resource servers comes next.
+- The `tower` feature: `DpopLayer`, a tower layer for resource servers
+  (axum, tonic, hyper) that validates the access token through a
+  `TokenBinding` the server supplies, checks the proof with the
+  `Verifier`, and answers refused requests as RFC 9449 sections 7.1, 7.2
+  and 9 describe. It is tested against Keycloak 26.4 and 26.8 tokens,
+  introspected through Keycloak.
 
 ## Install
 

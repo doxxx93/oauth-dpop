@@ -837,6 +837,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
  "hmac",
+ "http",
  "oauth2",
  "p256",
  "p384",
@@ -847,6 +848,9 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio",
+ "tower",
+ "tower-layer",
+ "tower-service",
  "zeroize",
 ]
 

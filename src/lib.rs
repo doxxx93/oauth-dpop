@@ -17,6 +17,9 @@
 //!
 //! - [`verifier::Verifier`] checks proofs at token endpoints and protected
 //!   resources, with replay detection and server nonces.
+//! - With the `tower` feature, [`tower::DpopLayer`] protects the routes of
+//!   a resource server (axum, tonic, hyper) and answers with the errors
+//!   RFC 9449 describes.
 //!
 //! [RFC 9449]: https://www.rfc-editor.org/rfc/rfc9449
 
@@ -29,6 +32,8 @@ mod syntax;
 
 #[cfg(feature = "oauth2")]
 pub mod oauth2;
+#[cfg(feature = "tower")]
+pub mod tower;
 #[cfg(feature = "verifier")]
 pub mod verifier;
 
