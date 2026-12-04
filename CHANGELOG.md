@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Added
 
 - `verifier` feature: `verifier::Verifier`, which checks DPoP proofs on the
@@ -80,5 +82,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/bluesky.rs`: an AT Protocol OAuth login (pushed authorization
   request, code exchange) and a PDS request, all with DPoP and server nonces.
 
-[Unreleased]: https://github.com/doxxx93/oauth-dpop/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/doxxx93/oauth-dpop/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/doxxx93/oauth-dpop/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/doxxx93/oauth-dpop/releases/tag/v0.1.0
