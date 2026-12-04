@@ -21,12 +21,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `verifier::ReplayStore`, recording each accepted proof once (RFC 9449
   section 11.1) only after every other check passed, with
   `MemoryReplayStore`, which refuses new proofs when full instead of
-  evicting live ones.
+  evicting live ones. `Verifier::check` and `Verifier::record` split the
+  two, so that a token endpoint records a proof only once the client and
+  the grant are valid and requests without them cannot fill the store.
 - `verifier::NoncePolicy` for server nonces (RFC 9449 sections 8, 9 and
   11.3), with `HmacNonces`: stateless nonces that servers sharing a secret
   all accept, rotated on successful responses.
 - The traits use native `async fn`; `DynReplayStore` and `DynNoncePolicy`
   allow choosing an implementation at run time.
+
+### Fixed
+
+- `DpopKey::proof` and `ProtectedResourceAuth` no longer refuse a URI with
+  characters outside RFC 3986 in its query or fragment, such as the
+  `?q=a|b` reqwest sends: `htu` leaves both out. They now refuse an
+  authority with more than one port or with brackets around something
+  other than an IPv6 address.
 
 ## [0.1.0] - 2026-12-04
 

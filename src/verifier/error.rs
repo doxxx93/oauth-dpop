@@ -5,7 +5,10 @@ use super::BoxError;
 /// Why [`Verifier::verify`](super::Verifier::verify) refused a request.
 ///
 /// [`VerifyError::error_code`] is the OAuth error code for the response;
-/// [`VerifyError::nonce`] is the nonce to send in `DPoP-Nonce` with it.
+/// [`VerifyError::nonce`] is the nonce to send in `DPoP-Nonce` with it. A
+/// token endpoint answers `400` with the code in a JSON body (RFC 9449
+/// sections 5 and 8); a protected resource answers `401` with
+/// `WWW-Authenticate: DPoP error="<code>"` (sections 7.1 and 9).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum VerifyError {
