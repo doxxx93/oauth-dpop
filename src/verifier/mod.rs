@@ -12,6 +12,11 @@
 //! PS256, PS384, PS512, RS256, RS384, RS512 and Ed25519 (see
 //! [`Algorithm`]).
 //!
+//! A protected resource answers a refused request with `401` and
+//! `WWW-Authenticate: DPoP error="..."` (RFC 9449 sections 7.1 and 9),
+//! which the `tower` feature's `DpopLayer` does. A token endpoint, as
+//! below, answers `400` with the error in a JSON body (section 5).
+//!
 //! ```
 //! use oauth_dpop::DpopKey;
 //! use oauth_dpop::verifier::{Request, Verifier, VerifyError};
@@ -26,13 +31,20 @@
 //! // The server's side: the method, the URI the client used, and every
 //! // `DPoP` header value of the request.
 //! let request = Request::new("POST", "https://server.example.com/token", [proof.as_str()]);
-//! match verifier.verify(&request).await {
-//!     // Bind the new access token to `verified.jkt()` (`cnf.jkt`).
-//!     Ok(verified) => assert_eq!(verified.jkt(), key.jkt()),
-//!     // Answer 400 with `error.error_code()`, and `DPoP-Nonce:
-//!     // error.nonce()` when there is one.
+//! let checked = match verifier.check(&request).await {
+//!     Ok(checked) => checked,
+//!     // A token endpoint answers 400 with `error.error_code()` in the
+//!     // JSON body (RFC 9449 section 5), and `DPoP-Nonce: error.nonce()`
+//!     // when there is one (section 8).
 //!     Err(error) => return Err(error.into()),
-//! }
+//! };
+//! // Validate the client and the grant, which may be bound to
+//! // `checked.jkt()` already (a refresh token, `dpop_jkt`), and only then
+//! // record the proof, so that requests without a valid grant do not fill
+//! // the replay store.
+//! let verified = verifier.record(checked).await?;
+//! // Bind the new access token to `verified.jkt()` (`cnf.jkt`).
+//! assert_eq!(verified.jkt(), key.jkt());
 //! # Ok(())
 //! # }
 //! # tokio::runtime::Runtime::new().unwrap().block_on(run()).unwrap();
@@ -166,6 +178,41 @@ impl VerifiedProof {
     }
 }
 
+/// A DPoP proof that passed every check but is not recorded in the replay
+/// store yet: pass it to [`Verifier::record`]. Until then it can be
+/// replayed.
+#[derive(Debug, Clone)]
+#[must_use = "a proof that is not recorded can be replayed: pass it to `Verifier::record`"]
+pub struct CheckedProof {
+    proof: VerifiedProof,
+    htu: String,
+    expires_at: SystemTime,
+}
+
+impl CheckedProof {
+    /// The JWK SHA-256 thumbprint of the proof's key (RFC 7638), to
+    /// compare with what a grant is bound to: a refresh token's key, or
+    /// `dpop_jkt` (RFC 9449 section 10).
+    pub fn jkt(&self) -> &str {
+        self.proof.jkt()
+    }
+
+    /// The algorithm the proof was signed with.
+    pub fn algorithm(&self) -> Algorithm {
+        self.proof.algorithm()
+    }
+
+    /// The proof's `jti`.
+    pub fn jti(&self) -> &str {
+        self.proof.jti()
+    }
+
+    /// The proof's `iat`.
+    pub fn issued_at(&self) -> SystemTime {
+        self.proof.issued_at()
+    }
+}
+
 /// Checks DPoP proofs: the twelve checks of RFC 9449 section 4.3, replay
 /// detection (section 11.1) and server nonces (sections 8, 9 and 11.3).
 ///
@@ -296,12 +343,27 @@ impl<R, N> Verifier<R, N> {
 }
 
 impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
-    /// Checks the DPoP proof of `request`.
+    /// Checks the DPoP proof of `request` and records it: [`Verifier::check`]
+    /// then [`Verifier::record`].
     ///
     /// The checks of RFC 9449 section 4.3 run first, then the nonce
     /// policy, and only then is the proof recorded in the replay store, so
     /// the store fills only with proofs that passed everything else.
+    ///
+    /// At a protected resource, where the access token is checked first,
+    /// that is enough. At a token endpoint any key passes, so anyone can
+    /// fill the store with valid proofs; check the proof, validate the
+    /// client and the grant, and only then record it.
     pub async fn verify(&self, request: &Request<'_>) -> Result<VerifiedProof, VerifyError> {
+        let checked = self.check(request).await?;
+        self.record(checked).await
+    }
+
+    /// Checks the DPoP proof of `request`, as [`Verifier::verify`] does, but
+    /// does not record it in the replay store: the proof is not yet safe
+    /// from replay. Pass the result to [`Verifier::record`] once the rest
+    /// of the request is valid.
+    pub async fn check(&self, request: &Request<'_>) -> Result<CheckedProof, VerifyError> {
         let now = self.now();
         let htu = syntax::normalize_htu(request.uri).ok_or(VerifyError::InvalidRequestUri)?;
         // Check 1: not more than one DPoP header.
@@ -310,7 +372,7 @@ impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
             Proofs::One(proof) => proof,
             Proofs::Multiple => return Err(VerifyError::InvalidProof(ProofError::MultipleHeaders)),
         };
-        let checked = self.check(proof, request, &htu, now)?;
+        let checked = self.check_proof(proof, request, &htu, now)?;
 
         // Check 10: the nonce, if the server provides them.
         let outcome = self
@@ -339,7 +401,29 @@ impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
             .issued_at
             .checked_add(self.max_age.saturating_add(Duration::from_secs(1)))
             .unwrap_or(UNIX_EPOCH + Duration::from_secs(u64::from(u32::MAX)));
-        let entry = ReplayEntry::new(&htu, &checked.jti, expires_at, now);
+        Ok(CheckedProof {
+            proof: VerifiedProof {
+                jkt: checked.jkt,
+                algorithm: checked.algorithm,
+                jti: checked.jti,
+                issued_at: checked.issued_at,
+                next_nonce,
+            },
+            htu,
+            expires_at,
+        })
+    }
+
+    /// Records a proof from [`Verifier::check`] in the replay store (RFC
+    /// 9449 section 11.1), refusing it if a proof with the same `jti` and
+    /// `htu` is already there.
+    pub async fn record(&self, checked: CheckedProof) -> Result<VerifiedProof, VerifyError> {
+        let entry = ReplayEntry::new(
+            &checked.htu,
+            checked.proof.jti(),
+            checked.expires_at,
+            self.now(),
+        );
         if !self
             .replay_store
             .insert(entry)
@@ -348,18 +432,11 @@ impl<R: ReplayStore, N: NoncePolicy> Verifier<R, N> {
         {
             return Err(VerifyError::InvalidProof(ProofError::Replayed));
         }
-
-        Ok(VerifiedProof {
-            jkt: checked.jkt,
-            algorithm: checked.algorithm,
-            jti: checked.jti,
-            issued_at: checked.issued_at,
-            next_nonce,
-        })
+        Ok(checked.proof)
     }
 
     /// The checks that need no storage: 2 to 9, 11 and 12.
-    fn check(
+    fn check_proof(
         &self,
         proof: &str,
         request: &Request<'_>,

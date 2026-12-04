@@ -119,9 +119,17 @@ impl<T: ReplayStore + ?Sized> ReplayStore for Box<T> {
 ///
 /// It holds at most a fixed number of entries (100,000 by default, a few
 /// megabytes) and refuses new proofs when full instead of forgetting live
-/// ones. Expired entries are dropped as new ones come in. With the
-/// verifier's default maximum age of 60 seconds, the default capacity takes
-/// a sustained 1,500 proofs a second.
+/// ones. Expired entries are dropped as new ones come in. An entry lives
+/// until the proof's `iat` plus the verifier's maximum age and a second,
+/// and `iat` may be ahead by the leeway: at most 71 seconds with the
+/// defaults, so the default capacity takes a sustained 1,400 proofs a
+/// second.
+///
+/// The same rate from anyone keeps it full. Record only proofs that came
+/// with valid credentials: a protected resource checks the access token
+/// first (check 12 then ties the proof to the token's key), and a token
+/// endpoint should use [`Verifier::check`](super::Verifier::check), validate
+/// the client and the grant, then [`Verifier::record`](super::Verifier::record).
 ///
 /// Servers behind a load balancer need a shared store instead: a proof
 /// replayed to another instance would not be found here.

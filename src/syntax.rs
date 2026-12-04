@@ -41,6 +41,12 @@ pub(crate) fn origin(uri: &str) -> Option<String> {
 /// `/a//b` equal to `/a/b`, or `/a/` to `/a`. The port is compared as a
 /// number, so `:0443` is `:443`.
 ///
+/// The query and fragment are not looked at, so characters outside RFC
+/// 3986 there (`?q=a|b`, which `http::Uri` and reqwest send as is) do not
+/// matter. In the path, such characters other than `\` are
+/// percent-encoded, so `/a|b` is `/a%7Cb`; `\` is refused, since WHATWG
+/// URL parsers read it as `/`.
+///
 /// Returns `None` for anything else, including URIs with user
 /// information, which a recipient "SHOULD ... treat ... as an error"
 /// (RFC 9110 section 4.2.4).
@@ -48,9 +54,7 @@ pub(crate) fn origin(uri: &str) -> Option<String> {
 pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
     use std::fmt::Write;
 
-    if !uri.bytes().all(is_uri_char) {
-        return None;
-    }
+    let uri = without_query(uri);
     let (scheme, rest) = uri.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     let default_port = match scheme.as_str() {
@@ -58,9 +62,9 @@ pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
         "http" => 80,
         _ => return None,
     };
-    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, after) = rest.split_at(authority_end);
-    if authority.contains('@') || !is_host_port(authority) {
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // Visible ASCII but `\` in the path; is_host_port checks the authority.
+    if !is_host_port(authority) || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
         return None;
     }
     let (host, port) = match authority.rfind(':') {
@@ -80,7 +84,6 @@ pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
         }
     }
 
-    let path = &after[..after.find(['?', '#']).unwrap_or(after.len())];
     let mut decoded = String::with_capacity(path.len());
     push_percent_normalized(&mut decoded, path, false)?;
     if decoded.is_empty() {
@@ -93,8 +96,9 @@ pub(crate) fn normalize_htu(uri: &str) -> Option<String> {
 
 /// Appends `s` to `out` with percent-encoded unreserved characters decoded
 /// and the other triplets in uppercase hex (RFC 3986 sections 6.2.2.1 and
-/// 6.2.2.2), lowercasing letters if `lowercase`. `None` for a `%` that does
-/// not start a triplet.
+/// 6.2.2.2), lowercasing letters if `lowercase`. Characters RFC 3986 does
+/// not allow are percent-encoded. `None` for a `%` that does not start a
+/// triplet.
 #[cfg(feature = "verifier")]
 fn push_percent_normalized(out: &mut String, s: &str, lowercase: bool) -> Option<()> {
     let case = |b: u8| {
@@ -114,8 +118,11 @@ fn push_percent_normalized(out: &mut String, s: &str, lowercase: bool) -> Option
                 out.push_str(&format!("%{value:02X}"));
             }
             i += 3;
-        } else {
+        } else if is_uri_char(bytes[i]) {
             out.push(char::from(case(bytes[i])));
+            i += 1;
+        } else {
+            out.push_str(&format!("%{:02X}", bytes[i]));
             i += 1;
         }
     }
@@ -181,7 +188,11 @@ impl<'a> HttpUri<'a> {
     /// clients built on the WHATWG URL standard read `\` as `/`, so
     /// `https://a.example\@b.example/` is a request to `a.example` that a
     /// plain RFC 3986 split would attribute to `b.example`.
+    ///
+    /// The query and fragment, which neither `htu` nor the origin uses, are
+    /// not checked.
     fn parse(uri: &'a str) -> Option<Self> {
+        let uri = without_query(uri);
         if !uri.bytes().all(is_uri_char) {
             return None;
         }
@@ -189,14 +200,12 @@ impl<'a> HttpUri<'a> {
         if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")) {
             return None;
         }
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let (authority, after) = rest.split_at(authority_end);
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
         let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
         // RFC 9110 section 4.2.1: no "http" URI with an empty host.
         if !is_host_port(host_port) {
             return None;
         }
-        let path = &after[..after.find(['?', '#']).unwrap_or(after.len())];
         Some(Self {
             scheme,
             host_port,
@@ -205,23 +214,43 @@ impl<'a> HttpUri<'a> {
     }
 }
 
-/// `host [ ":" port ]` with a non-empty host (RFC 3986 section 3.2).
-fn is_host_port(host_port: &str) -> bool {
-    let (host, port) = if host_port.starts_with('[') {
-        // IP-literal: `[...]`, then an optional port.
-        match host_port.find(']') {
-            Some(end) => (&host_port[..=end], &host_port[end + 1..]),
+/// `uri` up to its query or fragment.
+fn without_query(uri: &str) -> &str {
+    &uri[..uri.find(['?', '#']).unwrap_or(uri.len())]
+}
+
+/// `host [ ":" port ]` (RFC 3986 section 3.2.2 and 3.2.3) with a non-empty
+/// host: an IPv6 address in brackets, or a `reg-name` (which covers IPv4
+/// addresses). IPvFuture literals and zone IDs are not taken.
+pub(crate) fn is_host_port(host_port: &str) -> bool {
+    let (host_ok, port) = match host_port.strip_prefix('[') {
+        Some(literal) => match literal.split_once(']') {
+            Some((address, port)) => (
+                address.contains(':')
+                    && address
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.'),
+                port,
+            ),
             None => return false,
-        }
-    } else {
-        match host_port.rfind(':') {
-            Some(colon) => (&host_port[..colon], &host_port[colon..]),
-            None => (host_port, ""),
+        },
+        None => {
+            let (host, port) = match host_port.find(':') {
+                Some(colon) => host_port.split_at(colon),
+                None => (host_port, ""),
+            };
+            // reg-name = *( unreserved / pct-encoded / sub-delims )
+            let reg_name = host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~%!$&'()*+,;=".contains(&b));
+            (!host.is_empty() && reg_name, port)
         }
     };
-    let port_ok =
-        port.is_empty() || (port.starts_with(':') && port[1..].bytes().all(|b| b.is_ascii_digit()));
-    host.len() > usize::from(host.starts_with('[')) * 2 && port_ok
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|digits| digits.bytes().all(|b| b.is_ascii_digit()));
+    host_ok && port_ok
 }
 
 /// A character RFC 3986 allows in a URI: unreserved, reserved or `%`.
@@ -280,6 +309,12 @@ mod tests {
                 "https://server.example.com:8443/a/b",
             ),
             ("http://[::1]:8080/a", "http://[::1]:8080/a"),
+            // Characters outside RFC 3986 in the query or fragment, as
+            // reqwest sends them, do not matter.
+            (
+                "https://rs.example.com/api?q=a|b&f={x}&c=^`\\#\"y\"",
+                "https://rs.example.com/api",
+            ),
         ] {
             assert_eq!(htu(uri).as_deref(), Ok(htu_value), "{uri}");
         }
@@ -319,6 +354,14 @@ mod tests {
             "https://[]/x",
             "https://[::1/x",
             "https://server.example.com:44x/",
+            // RFC 3986 section 3.2: one port, and an IPv6 address inside
+            // brackets.
+            "https://server.example.com:8443:443/x",
+            "http://a:1:80/x",
+            "https://[evil]/x",
+            "https://[::1]x/",
+            "https://[::1%25eth0]/",
+            "https://a[b]/",
         ] {
             assert_eq!(htu(uri), Err(Error::InvalidUri), "{uri}");
             assert_eq!(origin(uri), None, "{uri}");
@@ -439,8 +482,31 @@ mod tests {
             "https://s.example/%4",
             r"https://evil.example\@good.example/",
             "https://s.example/a b",
+            r"https://s.example/a\b",
+            "https://s.example/\u{e9}",
+            "https://s.example:8443:443/",
+            "https://[evil]/",
         ] {
             assert_eq!(normalize_htu(uri), None, "{uri}");
+        }
+    }
+
+    #[cfg(feature = "verifier")]
+    #[test]
+    fn normalize_htu_takes_what_http_stacks_send() {
+        // The query is dropped unread; other characters outside RFC 3986
+        // are percent-encoded in the path.
+        for (uri, normalized) in [
+            ("https://s.example/api?q=a|b&f={x}", "https://s.example/api"),
+            ("https://s.example/api#\"frag\"", "https://s.example/api"),
+            ("https://s.example/a|b", "https://s.example/a%7Cb"),
+            ("https://s.example/a%7cb", "https://s.example/a%7Cb"),
+            (
+                "https://s.example/{x}^`\"",
+                "https://s.example/%7Bx%7D%5E%60%22",
+            ),
+        ] {
+            assert_eq!(normalize_htu(uri).as_deref(), Some(normalized), "{uri}");
         }
     }
 

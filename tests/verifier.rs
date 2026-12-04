@@ -901,6 +901,70 @@ async fn refused_proofs_are_not_recorded() {
     assert_eq!(store.len(), 1);
 }
 
+#[tokio::test]
+async fn check_does_not_record_and_record_does_once() {
+    // A token endpoint checks the proof, validates the grant, then records.
+    let verifier = pinned(NOW);
+    let proof = sign(&header(), &claims());
+    let request = Request::new("GET", URI, [proof.as_str()]);
+    let first = verifier.check(&request).await.unwrap();
+    let second = verifier.check(&request).await.unwrap();
+    assert_eq!(first.jkt(), jkt(&test_key()));
+    assert!(verifier.replay_store().is_empty());
+    let verified = verifier.record(first).await.unwrap();
+    assert_eq!(verified.jti(), "jti-1");
+    // Section 11.1: the second copy of the same proof is a replay.
+    let replay = verifier.record(second).await;
+    assert_eq!(proof_error(replay), ProofError::Replayed);
+}
+
+#[tokio::test]
+async fn request_uris_as_http_stacks_send_them() {
+    // `http::Uri` and reqwest leave `|`, `{`, `}` and `^` unencoded in the
+    // query, which check 9 ignores, and `|` in the path.
+    let proof = sign(&header(), &claims());
+    pinned(NOW)
+        .verify(&Request::new(
+            "GET",
+            "https://rs.example.com/api?q=a|b&f={x}&c=^",
+            [proof.as_str()],
+        ))
+        .await
+        .unwrap();
+    let mut claims = claims();
+    claims["htu"] = json!("https://rs.example.com/a%7Cb");
+    let proof = sign(&header(), &claims);
+    pinned(NOW)
+        .verify(&Request::new(
+            "GET",
+            "https://rs.example.com/a|b",
+            [proof.as_str()],
+        ))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn authorities_rfc_3986_refuses_do_not_match() {
+    // RFC 3986 section 3.2: one port, and only an IP literal in brackets.
+    for htu in [
+        "https://rs.example.com:8443:443/api",
+        "https://[rs.example.com]/api",
+    ] {
+        let mut claims = claims();
+        claims["htu"] = json!(htu);
+        let proof = sign(&header(), &claims);
+        let result = pinned(NOW)
+            .verify(&Request::new(
+                "GET",
+                "https://rs.example.com:8443/api",
+                [proof.as_str()],
+            ))
+            .await;
+        assert_eq!(proof_error(result), ProofError::UriMismatch, "{htu}");
+    }
+}
+
 struct FailingStore;
 
 impl ReplayStore for FailingStore {
