@@ -87,7 +87,7 @@ impl std::error::Error for VerifyError {
 }
 
 /// The check of RFC 9449 section 4.3 that a DPoP proof failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProofError {
     /// There is no `DPoP` header (checks 1 and 2).

@@ -67,10 +67,18 @@ pub trait NoncePolicy: Send + Sync {
     ) -> impl Future<Output = Result<NonceOutcome, BoxError>> + Send;
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl<T: NoncePolicy> sealed::Sealed for T {}
+
 /// The dyn-compatible form of [`NoncePolicy`], implemented for every
 /// `NoncePolicy`. `Arc<dyn DynNoncePolicy>` and `Box<dyn DynNoncePolicy>`
 /// are nonce policies.
-pub trait DynNoncePolicy: Send + Sync {
+///
+/// It is sealed: implement [`NoncePolicy`] instead.
+pub trait DynNoncePolicy: sealed::Sealed + Send + Sync {
     /// [`NoncePolicy::check`], with the future boxed.
     fn check_boxed<'a>(
         &'a self,

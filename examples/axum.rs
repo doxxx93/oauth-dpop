@@ -15,9 +15,10 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
+use axum::http::request::Parts;
 use axum::routing::get;
 use axum::{Extension, Router};
-use oauth_dpop::tower::{Authenticated, DpopLayer, TokenBinding, TokenError, ValidToken};
+use oauth_dpop::tower::{Authenticated, DpopLayer, TokenError, TokenValidator, ValidToken};
 use oauth_dpop::verifier::{HmacNonces, Verifier};
 use oauth_dpop::{DpopKey, ProtectedResourceAuth};
 
@@ -42,11 +43,15 @@ impl Tokens {
     }
 }
 
-impl TokenBinding for Tokens {
+impl TokenValidator for Tokens {
     /// The user, which handlers read from `Extension<Authenticated<String>>`.
     type Principal = String;
 
-    async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+    async fn validate(
+        &self,
+        access_token: &str,
+        _: &Parts,
+    ) -> Result<ValidToken<String>, TokenError> {
         match self.0.lock().unwrap().get(access_token) {
             Some((user, jkt)) => Ok(ValidToken::bound(user.clone(), jkt.clone())),
             None => Err(TokenError::Invalid),

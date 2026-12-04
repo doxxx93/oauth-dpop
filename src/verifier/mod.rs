@@ -82,7 +82,7 @@ const MAX_PROOF_LEN: usize = 8 * 1024;
 const MAX_JTI_LEN: usize = 256;
 
 /// The parts of an HTTP request that DPoP covers.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Request<'a> {
     method: &'a str,
     uri: &'a str,
@@ -96,6 +96,20 @@ enum Proofs<'a> {
     Missing,
     One(&'a str),
     Multiple,
+}
+
+impl fmt::Debug for Request<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.method)
+            .field("uri", &self.uri)
+            .field("proof", &self.proof)
+            .field(
+                "access_token",
+                &self.access_token.map(|(_, jkt)| ("<redacted>", jkt)),
+            )
+            .finish()
+    }
 }
 
 impl<'a> Request<'a> {
@@ -219,7 +233,8 @@ impl CheckedProof {
 /// [`Verifier::new`] accepts every [`Algorithm`], proofs issued up to 60
 /// seconds ago or 10 seconds ahead (for client clocks that run fast),
 /// remembers proofs in a [`MemoryReplayStore`], and asks for no nonce. The
-/// `with_*` methods change that.
+/// `with_*` methods change that. An algorithm this crate adds later joins
+/// the default in a minor version (0.x), not in a patch release.
 pub struct Verifier<R = MemoryReplayStore, N = NoNonce> {
     algorithms: Vec<Algorithm>,
     max_age: Duration,
@@ -230,6 +245,11 @@ pub struct Verifier<R = MemoryReplayStore, N = NoNonce> {
 }
 
 impl Verifier {
+    /// How long after its `iat` a proof is accepted by default.
+    pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60);
+    /// How far ahead of the server's clock `iat` may be by default.
+    pub const DEFAULT_LEEWAY: Duration = Duration::from_secs(10);
+
     /// A verifier with the defaults above.
     pub fn new() -> Self {
         Self {
@@ -250,11 +270,6 @@ impl Default for Verifier {
 }
 
 impl<R, N> Verifier<R, N> {
-    /// How long after its `iat` a proof is accepted by default.
-    pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60);
-    /// How far ahead of the server's clock `iat` may be by default.
-    pub const DEFAULT_LEEWAY: Duration = Duration::from_secs(10);
-
     /// Accepts only these algorithms (RFC 9449 section 4.3, check 5: "is
     /// supported by the application, and is acceptable per local policy").
     /// The order is kept for [`Verifier::algorithms`]; with none, every

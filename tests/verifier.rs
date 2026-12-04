@@ -32,7 +32,7 @@ fn proof_error(result: Result<oauth_dpop::verifier::VerifiedProof, VerifyError>)
     match result {
         Err(VerifyError::InvalidProof(error)) => {
             assert_eq!(
-                VerifyError::InvalidProof(error).error_code(),
+                VerifyError::InvalidProof(error.clone()).error_code(),
                 Some("invalid_dpop_proof")
             );
             error
@@ -749,6 +749,15 @@ async fn proofs_from_panvas_dpop_and_jose_verify() {
     }
 }
 
+#[test]
+fn request_debug_hides_the_access_token() {
+    let request = Request::new("GET", "https://rs.example.com/api", ["proof"])
+        .with_access_token("secret-token", "the-jkt");
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("secret-token"), "{debug}");
+    assert!(debug.contains("the-jkt"), "{debug}");
+}
+
 #[tokio::test]
 async fn dpop_key_proofs_round_trip() {
     let key = DpopKey::generate().unwrap();
@@ -1144,8 +1153,8 @@ async fn check_10_nonce_when_the_server_provides_one() {
 
 #[tokio::test]
 async fn check_11_iat_within_the_window() {
-    let max_age = Verifier::<MemoryReplayStore>::DEFAULT_MAX_AGE.as_secs();
-    let leeway = Verifier::<MemoryReplayStore>::DEFAULT_LEEWAY.as_secs();
+    let max_age = Verifier::DEFAULT_MAX_AGE.as_secs();
+    let leeway = Verifier::DEFAULT_LEEWAY.as_secs();
     for (iat, expected) in [
         (NOW - max_age - 1, Some(ProofError::Expired)),
         (NOW - max_age, None),

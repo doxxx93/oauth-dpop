@@ -324,7 +324,7 @@ async fn dpop_jkt_rejects_another_key() {
 }
 
 /// The resource server side: Keycloak issues the token, and `DpopLayer`
-/// checks it with a `TokenBinding` that asks Keycloak's introspection
+/// checks it with a `TokenValidator` that asks Keycloak's introspection
 /// endpoint (RFC 7662) whether the token is active and which key it is
 /// bound to (`cnf.jkt`, RFC 9449 section 6.2). The realm's confidential
 /// client `dpop-resource-server` makes the introspection requests.
@@ -332,7 +332,8 @@ async fn dpop_jkt_rejects_another_key() {
 mod resource_server {
     use std::convert::Infallible;
 
-    use oauth_dpop::tower::{Authenticated, DpopLayer, TokenBinding, TokenError, ValidToken};
+    use http::request::Parts;
+    use oauth_dpop::tower::{Authenticated, DpopLayer, TokenError, TokenValidator, ValidToken};
     use oauth_dpop::verifier::Verifier;
     use tower::{Layer, ServiceExt, service_fn};
 
@@ -340,11 +341,15 @@ mod resource_server {
 
     struct Introspection;
 
-    impl TokenBinding for Introspection {
+    impl TokenValidator for Introspection {
         /// `preferred_username`.
         type Principal = String;
 
-        async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+        async fn validate(
+            &self,
+            access_token: &str,
+            _: &Parts,
+        ) -> Result<ValidToken<String>, TokenError> {
             let body = form_urlencoded::Serializer::new(String::new())
                 .append_pair("token", access_token)
                 .finish();

@@ -27,11 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `verifier::NoncePolicy` for server nonces (RFC 9449 sections 8, 9 and
   11.3), with `HmacNonces`: stateless nonces that servers sharing a secret
   all accept, rotated on successful responses.
-- The traits use native `async fn`; `DynReplayStore` and `DynNoncePolicy`
-  allow choosing an implementation at run time.
+- The traits use native `async fn`; the sealed `DynReplayStore`,
+  `DynNoncePolicy` and `DynTokenValidator` allow choosing an
+  implementation at run time.
 - `tower` feature: `tower::DpopLayer`, a tower layer for resource servers
-  (axum, tonic, hyper). A `TokenBinding` the server supplies validates the
-  access token and says which key it is bound to; the layer checks the
+  (axum, tonic, hyper). A `TokenValidator` the server supplies validates
+  the access token, with the request at hand, and says which key it is
+  bound to; the layer checks the
   proof against that key and puts an `Authenticated` with the principal in
   the request's extensions. Refused requests get the responses of RFC 9449
   sections 7.1, 7.2 and 9: `401` with `WWW-Authenticate: DPoP` and
@@ -42,8 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `Bearer` is then refused. The URI clients sign comes from a
   configured external URL; a proxy's `Forwarded` or `X-Forwarded-*` count
   only with `trust_proxy_headers`, which names the one header family to
-  read and refuses a malformed `Forwarded`. A new nonce from the nonce policy goes out in
-  `DPoP-Nonce` with `Cache-Control: no-store` on successful responses.
+  read and refuses a malformed `Forwarded`. A new nonce from the nonce
+  policy goes out in `DPoP-Nonce` with `Cache-Control: no-store` on
+  successful responses.
 - `examples/axum.rs`: an axum resource server with `DpopLayer` and server
   nonces, and a client that calls it.
 - The documentation on docs.rs marks the items each feature adds, and the

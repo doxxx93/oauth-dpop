@@ -86,25 +86,30 @@ DPoP.
 
 ## Resource server
 
-`DpopLayer` asks a `TokenBinding` you write whether the access token is
+`DpopLayer` asks a `TokenValidator` you write whether the access token is
 valid and which key it is bound to, checks the proof against that key, and
 gives the inner service an `Authenticated` with your principal. Every other
 request gets a `401` or `400` with the `WWW-Authenticate` header RFC 9449
 describes.
 
 ```rust
+use axum::http::request::Parts;
 use axum::routing::get;
 use axum::{Extension, Router};
-use oauth_dpop::tower::{Authenticated, DpopLayer, TokenBinding, TokenError, ValidToken};
+use oauth_dpop::tower::{Authenticated, DpopLayer, TokenError, TokenValidator, ValidToken};
 use oauth_dpop::verifier::{HmacNonces, Verifier};
 
 struct Tokens;
 
-impl TokenBinding for Tokens {
+impl TokenValidator for Tokens {
     /// What handlers get: here the token's subject.
     type Principal = String;
 
-    async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+    async fn validate(
+        &self,
+        access_token: &str,
+        _request: &Parts,
+    ) -> Result<ValidToken<String>, TokenError> {
         let (subject, jkt) = check_access_token(access_token).ok_or(TokenError::Invalid)?;
         Ok(ValidToken::bound(subject, jkt))
     }

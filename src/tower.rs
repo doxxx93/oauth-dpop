@@ -3,7 +3,7 @@
 //! and other tower services.
 //!
 //! [`DpopLayer`] reads the `Authorization` and `DPoP` headers of each
-//! request, asks a [`TokenBinding`] whether the access token is valid and
+//! request, asks a [`TokenValidator`] whether the access token is valid and
 //! which key it is bound to, checks the proof with a [`Verifier`], and
 //! passes the request on with an [`Authenticated`] in its extensions. Every other request gets the
 //! response RFC 9449 describes, without reaching the inner service:
@@ -11,7 +11,7 @@
 //! | Request | Response |
 //! | --- | --- |
 //! | No `Authorization`, or a scheme the layer does not take | `401`, `WWW-Authenticate: DPoP algs="..."` (figure 15) |
-//! | A token the [`TokenBinding`] refuses, or not bound to a key | `401`, `error="invalid_token"` |
+//! | A token the [`TokenValidator`] refuses, or not bound to a key | `401`, `error="invalid_token"` |
 //! | A proof that fails a check of section 4.3, or a replay | `401`, `error="invalid_dpop_proof"` |
 //! | A proof from another key than the token's | `401`, `error="invalid_token"` (figure 16) |
 //! | No nonce, or a stale one, with a [`NoncePolicy`] | `401`, `error="use_dpop_nonce"` and `DPoP-Nonce` (figure 24) |
@@ -27,7 +27,8 @@
 //! ```
 //! use std::convert::Infallible;
 //!
-//! use oauth_dpop::tower::{Authenticated, DpopLayer, TokenBinding, TokenError, ValidToken};
+//! use http::request::Parts;
+//! use oauth_dpop::tower::{Authenticated, DpopLayer, TokenError, TokenValidator, ValidToken};
 //! use oauth_dpop::verifier::Verifier;
 //! use oauth_dpop::{DpopKey, ProtectedResourceAuth};
 //! use tower::{Layer, ServiceExt, service_fn};
@@ -38,11 +39,11 @@
 //!     jkt: String,
 //! }
 //!
-//! impl TokenBinding for Tokens {
+//! impl TokenValidator for Tokens {
 //!     /// What the inner service gets: here the token's subject.
 //!     type Principal = String;
 //!
-//!     async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+//!     async fn validate(&self, access_token: &str, _: &Parts) -> Result<ValidToken<String>, TokenError> {
 //!         match access_token {
 //!             "token-1" => Ok(ValidToken::bound("alice".to_owned(), self.jkt.clone())),
 //!             _ => Err(TokenError::Invalid),
@@ -113,72 +114,91 @@ const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host")
 /// 6.2, `cnf.jkt` in the response). The layer then checks that the DPoP
 /// proof was signed with that key.
 ///
-/// Implement it with an `async fn`. For a binding chosen at run time, use
-/// `Arc<dyn DynTokenBinding<P>>`, which implements this trait.
-pub trait TokenBinding: Send + Sync {
+/// Implement it with an `async fn`. For a validator chosen at run time, use
+/// `Arc<dyn DynTokenValidator<P>>`, which implements this trait.
+pub trait TokenValidator: Send + Sync {
     /// What the inner service receives in [`Authenticated`]: the token's
     /// claims, a user ID.
     type Principal: Clone + Send + Sync + 'static;
 
-    /// Validates `access_token`.
+    /// Validates `access_token`, which came in `request`. The request is
+    /// there for validation that depends on it, such as the audience a
+    /// host or path expects; most validators need only the token.
     fn validate(
         &self,
         access_token: &str,
+        request: &Parts,
     ) -> impl Future<Output = Result<ValidToken<Self::Principal>, TokenError>> + Send;
 }
 
-/// The dyn-compatible form of [`TokenBinding`], implemented for every
-/// `TokenBinding`. `Arc<dyn DynTokenBinding<P>>` and `Box<dyn
-/// DynTokenBinding<P>>` are token bindings.
-pub trait DynTokenBinding<P>: Send + Sync {
-    /// [`TokenBinding::validate`], with the future boxed.
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl<T: TokenValidator> sealed::Sealed for T {}
+
+/// The dyn-compatible form of [`TokenValidator`], implemented for every
+/// `TokenValidator`. `Arc<dyn DynTokenValidator<P>>` and `Box<dyn
+/// DynTokenValidator<P>>` are token validators.
+///
+/// It is sealed: implement [`TokenValidator`] instead.
+pub trait DynTokenValidator<P>: sealed::Sealed + Send + Sync {
+    /// [`TokenValidator::validate`], with the future boxed.
     fn validate_boxed<'a>(
         &'a self,
         access_token: &'a str,
+        request: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<ValidToken<P>, TokenError>> + Send + 'a>>;
 }
 
-impl<T: TokenBinding> DynTokenBinding<T::Principal> for T {
+impl<T: TokenValidator> DynTokenValidator<T::Principal> for T {
     fn validate_boxed<'a>(
         &'a self,
         access_token: &'a str,
+        request: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<ValidToken<T::Principal>, TokenError>> + Send + 'a>>
     {
-        Box::pin(self.validate(access_token))
+        Box::pin(self.validate(access_token, request))
     }
 }
 
-impl<P: Clone + Send + Sync + 'static> TokenBinding for dyn DynTokenBinding<P> + '_ {
+impl<P: Clone + Send + Sync + 'static> TokenValidator for dyn DynTokenValidator<P> + '_ {
     type Principal = P;
 
-    async fn validate(&self, access_token: &str) -> Result<ValidToken<P>, TokenError> {
-        self.validate_boxed(access_token).await
+    async fn validate(
+        &self,
+        access_token: &str,
+        request: &Parts,
+    ) -> Result<ValidToken<P>, TokenError> {
+        self.validate_boxed(access_token, request).await
     }
 }
 
-impl<T: TokenBinding + ?Sized> TokenBinding for Arc<T> {
+impl<T: TokenValidator + ?Sized> TokenValidator for Arc<T> {
     type Principal = T::Principal;
 
     fn validate(
         &self,
         access_token: &str,
+        request: &Parts,
     ) -> impl Future<Output = Result<ValidToken<Self::Principal>, TokenError>> + Send {
-        (**self).validate(access_token)
+        (**self).validate(access_token, request)
     }
 }
 
-impl<T: TokenBinding + ?Sized> TokenBinding for Box<T> {
+impl<T: TokenValidator + ?Sized> TokenValidator for Box<T> {
     type Principal = T::Principal;
 
     fn validate(
         &self,
         access_token: &str,
+        request: &Parts,
     ) -> impl Future<Output = Result<ValidToken<Self::Principal>, TokenError>> + Send {
-        (**self).validate(access_token)
+        (**self).validate(access_token, request)
     }
 }
 
-/// A valid access token, from [`TokenBinding::validate`].
+/// A valid access token, from [`TokenValidator::validate`].
 #[derive(Debug, Clone)]
 pub struct ValidToken<P> {
     principal: P,
@@ -210,7 +230,7 @@ impl<P> ValidToken<P> {
     }
 }
 
-/// Why [`TokenBinding::validate`] refused a token.
+/// Why [`TokenValidator::validate`] refused a token.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum TokenError {
@@ -252,12 +272,12 @@ pub struct Authenticated<P> {
 }
 
 impl<P> Authenticated<P> {
-    /// The principal the [`TokenBinding`] returned.
+    /// The principal the [`TokenValidator`] returned.
     pub fn principal(&self) -> &P {
         &self.principal
     }
 
-    /// The principal the [`TokenBinding`] returned.
+    /// The principal the [`TokenValidator`] returned.
     pub fn into_principal(self) -> P {
         self.principal
     }
@@ -287,14 +307,14 @@ impl<P: fmt::Debug> fmt::Debug for Authenticated<P> {
 
 /// A tower layer that lets through only requests with a valid DPoP-bound
 /// access token and proof. See the [module docs](self).
-pub struct DpopLayer<B, R = MemoryReplayStore, N = NoNonce> {
-    core: Arc<Core<B, R, N>>,
+pub struct DpopLayer<V, R = MemoryReplayStore, N = NoNonce> {
+    core: Arc<Core<V, R, N>>,
     config: Arc<Config>,
 }
 
-struct Core<B, R, N> {
+struct Core<V, R, N> {
     verifier: Verifier<R, N>,
-    binding: B,
+    validator: V,
     /// The `algs` challenge parameter (RFC 9449 section 7.1).
     algs: String,
 }
@@ -311,7 +331,7 @@ struct Config {
 
 /// The headers a reverse proxy reports the client's scheme and host in,
 /// for [`DpopLayer::trust_proxy_headers`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProxyHeaders {
     /// `proto` and `host` of the last element of `Forwarded` (RFC 7239).
@@ -326,9 +346,9 @@ pub enum ProxyHeaders {
     XForwardedProto,
 }
 
-impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
-    /// A layer that checks proofs with `verifier` and tokens with
-    /// `binding`.
+impl<V: TokenValidator, R: ReplayStore, N: NoncePolicy> DpopLayer<V, R, N> {
+    /// A layer that checks proofs with `verifier` and access tokens with
+    /// `validator`.
     ///
     /// `external_url` is the URL clients use to reach this server, which
     /// their proofs name in `htu` (RFC 9449 section 4.3, check 9): the
@@ -342,7 +362,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
     /// Fails with [`Error::InvalidUri`] unless `external_url` is an
     /// absolute `http` or `https` URL without user information, query or
     /// fragment.
-    pub fn new(verifier: Verifier<R, N>, binding: B, external_url: &str) -> Result<Self, Error> {
+    pub fn new(verifier: Verifier<R, N>, validator: V, external_url: &str) -> Result<Self, Error> {
         if external_url.contains(['?', '#']) {
             return Err(Error::InvalidUri);
         }
@@ -365,14 +385,14 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
             }),
             core: Arc::new(Core {
                 verifier,
-                binding,
+                validator,
                 algs,
             }),
         })
     }
 }
 
-impl<B, R, N> DpopLayer<B, R, N> {
+impl<V, R, N> DpopLayer<V, R, N> {
     /// Also takes access tokens that are not bound to a key under the
     /// `Bearer` scheme (RFC 6750), as while clients move to DPoP. A
     /// DPoP-bound token sent as `Bearer` is still refused (RFC 9449
@@ -407,13 +427,13 @@ impl<B, R, N> DpopLayer<B, R, N> {
         &self.core.verifier
     }
 
-    /// The token binding.
-    pub fn binding(&self) -> &B {
-        &self.core.binding
+    /// The token validator.
+    pub fn validator(&self) -> &V {
+        &self.core.validator
     }
 }
 
-impl<B, R, N> Clone for DpopLayer<B, R, N> {
+impl<V, R, N> Clone for DpopLayer<V, R, N> {
     fn clone(&self) -> Self {
         Self {
             core: self.core.clone(),
@@ -422,7 +442,7 @@ impl<B, R, N> Clone for DpopLayer<B, R, N> {
     }
 }
 
-impl<B, R, N> fmt::Debug for DpopLayer<B, R, N> {
+impl<V, R, N> fmt::Debug for DpopLayer<V, R, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DpopLayer")
             .field("config", &self.config)
@@ -431,8 +451,8 @@ impl<B, R, N> fmt::Debug for DpopLayer<B, R, N> {
     }
 }
 
-impl<S, B, R, N> Layer<S> for DpopLayer<B, R, N> {
-    type Service = DpopService<S, B, R, N>;
+impl<S, V, R, N> Layer<S> for DpopLayer<V, R, N> {
+    type Service = DpopService<S, V, R, N>;
 
     fn layer(&self, inner: S) -> Self::Service {
         DpopService {
@@ -444,13 +464,13 @@ impl<S, B, R, N> Layer<S> for DpopLayer<B, R, N> {
 }
 
 /// The service a [`DpopLayer`] wraps around another.
-pub struct DpopService<S, B, R = MemoryReplayStore, N = NoNonce> {
+pub struct DpopService<S, V, R = MemoryReplayStore, N = NoNonce> {
     inner: S,
-    core: Arc<Core<B, R, N>>,
+    core: Arc<Core<V, R, N>>,
     config: Arc<Config>,
 }
 
-impl<S: Clone, B, R, N> Clone for DpopService<S, B, R, N> {
+impl<S: Clone, V, R, N> Clone for DpopService<S, V, R, N> {
     fn clone(&self) -> Self {
         Self {
             inner: self.inner.clone(),
@@ -460,7 +480,7 @@ impl<S: Clone, B, R, N> Clone for DpopService<S, B, R, N> {
     }
 }
 
-impl<S: fmt::Debug, B, R, N> fmt::Debug for DpopService<S, B, R, N> {
+impl<S: fmt::Debug, V, R, N> fmt::Debug for DpopService<S, V, R, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DpopService")
             .field("inner", &self.inner)
@@ -469,11 +489,11 @@ impl<S: fmt::Debug, B, R, N> fmt::Debug for DpopService<S, B, R, N> {
     }
 }
 
-impl<S, B, R, N, ReqBody, ResBody> Service<http::Request<ReqBody>> for DpopService<S, B, R, N>
+impl<S, V, R, N, ReqBody, ResBody> Service<http::Request<ReqBody>> for DpopService<S, V, R, N>
 where
     S: Service<http::Request<ReqBody>, Response = http::Response<ResBody>> + Clone + Send + 'static,
     S::Future: Send,
-    B: TokenBinding + 'static,
+    V: TokenValidator + 'static,
     R: ReplayStore + 'static,
     N: NoncePolicy + 'static,
     ReqBody: Send + 'static,
@@ -481,7 +501,7 @@ where
 {
     type Response = http::Response<ResBody>;
     type Error = S::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, S::Error>> + Send>>;
+    type Future = ResponseFuture<ResBody, S::Error>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx)
@@ -493,7 +513,7 @@ where
         let mut inner = std::mem::replace(&mut self.inner, clone);
         let core = self.core.clone();
         let config = self.config.clone();
-        Box::pin(async move {
+        ResponseFuture(Box::pin(async move {
             let (mut parts, body) = request.into_parts();
             let (authenticated, next_nonce) = match core.authenticate(&config, &parts).await {
                 Ok(ok) => ok,
@@ -507,7 +527,24 @@ where
                 set_nonce(response.headers_mut(), &nonce);
             }
             Ok(response)
-        })
+        }))
+    }
+}
+
+/// The response future of [`DpopService`].
+pub struct ResponseFuture<B, E>(Pin<Box<dyn Future<Output = Result<http::Response<B>, E>> + Send>>);
+
+impl<B, E> Future for ResponseFuture<B, E> {
+    type Output = Result<http::Response<B>, E>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.0.as_mut().poll(cx)
+    }
+}
+
+impl<B, E> fmt::Debug for ResponseFuture<B, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResponseFuture").finish_non_exhaustive()
     }
 }
 
@@ -543,8 +580,8 @@ impl Rejection {
         }
     }
 
-    fn into_response<B: Default>(self) -> http::Response<B> {
-        let mut response = http::Response::new(B::default());
+    fn into_response<T: Default>(self) -> http::Response<T> {
+        let mut response = http::Response::new(T::default());
         *response.status_mut() = self.status;
         let headers = response.headers_mut();
         if let Some(Ok(value)) = self.www_authenticate.map(HeaderValue::try_from) {
@@ -567,12 +604,12 @@ fn set_nonce(headers: &mut HeaderMap, nonce: &str) {
     }
 }
 
-impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
+impl<V: TokenValidator, R: ReplayStore, N: NoncePolicy> Core<V, R, N> {
     async fn authenticate(
         &self,
         config: &Config,
         parts: &Parts,
-    ) -> Result<(Authenticated<B::Principal>, Option<String>), Rejection> {
+    ) -> Result<(Authenticated<V::Principal>, Option<String>), Rejection> {
         let mut values = parts.headers.get_all(AUTHORIZATION).iter();
         let value = match (values.next(), values.next()) {
             (None, _) => return Err(self.challenge(config)),
@@ -595,9 +632,10 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
         };
         match credentials(value.as_bytes()) {
             (Scheme::Dpop, token) => self.dpop(config, parts, token).await,
-            (Scheme::Bearer, token) if config.accept_bearer => {
-                self.bearer(config, token).await.map(|auth| (auth, None))
-            }
+            (Scheme::Bearer, token) if config.accept_bearer => self
+                .bearer(config, parts, token)
+                .await
+                .map(|auth| (auth, None)),
             // An unsupported scheme counts as no credentials (RFC 6750
             // section 3.1).
             _ => Err(self.challenge(config)),
@@ -609,7 +647,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
         config: &Config,
         parts: &Parts,
         token: Option<&str>,
-    ) -> Result<(Authenticated<B::Principal>, Option<String>), Rejection> {
+    ) -> Result<(Authenticated<V::Principal>, Option<String>), Rejection> {
         let dpop_error = |status, code, description| {
             self.error(config, ErrorIn::Dpop, status, code, description)
         };
@@ -620,7 +658,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
                 "Malformed Authorization header",
             )
         })?;
-        let valid = match self.binding.validate(token).await {
+        let valid = match self.validator.validate(token, parts).await {
             Ok(valid) => valid,
             Err(TokenError::Invalid) => {
                 return Err(dpop_error(
@@ -672,8 +710,9 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
     async fn bearer(
         &self,
         config: &Config,
+        parts: &Parts,
         token: Option<&str>,
-    ) -> Result<Authenticated<B::Principal>, Rejection> {
+    ) -> Result<Authenticated<V::Principal>, Rejection> {
         let bearer_error = |status, code, description| {
             self.error(config, ErrorIn::Bearer, status, code, description)
         };
@@ -684,7 +723,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> Core<B, R, N> {
                 "Malformed Authorization header",
             )
         })?;
-        let valid = match self.binding.validate(token).await {
+        let valid = match self.validator.validate(token, parts).await {
             Ok(valid) => valid,
             Err(TokenError::Invalid) => {
                 return Err(bearer_error(
@@ -801,7 +840,7 @@ impl Config {
         if !path.starts_with('/') {
             return None;
         }
-        let (proto, host) = match self.proxy {
+        let (proto, host) = match &self.proxy {
             Some(trusted) => proxy_reported(&parts.headers, trusted).ok()?,
             None => (None, None),
         };
@@ -825,7 +864,7 @@ type Reported = (Option<String>, Option<String>);
 
 /// The `proto` and `host` the proxy reported in the headers `trusted`, or
 /// `Err` when they are malformed.
-fn proxy_reported(headers: &HeaderMap, trusted: ProxyHeaders) -> Result<Reported, ()> {
+fn proxy_reported(headers: &HeaderMap, trusted: &ProxyHeaders) -> Result<Reported, ()> {
     match trusted {
         ProxyHeaders::Forwarded => last_forwarded_element(headers),
         ProxyHeaders::XForwarded => Ok((
@@ -1014,7 +1053,7 @@ mod tests {
     }
 
     fn reported(pairs: &[(&'static str, &str)], trusted: ProxyHeaders) -> Result<Reported, ()> {
-        proxy_reported(&headers(pairs), trusted)
+        proxy_reported(&headers(pairs), &trusted)
     }
 
     fn some(proto: &str, host: &str) -> Result<Reported, ()> {
@@ -1078,7 +1117,7 @@ mod tests {
         // Bytes outside visible ASCII do not fall back to anything.
         let mut h = headers(&[("x-forwarded-host", "evil.example")]);
         h.append("forwarded", HeaderValue::from_bytes(b"host=\x80").unwrap());
-        assert_eq!(proxy_reported(&h, ProxyHeaders::Forwarded), Err(()));
+        assert_eq!(proxy_reported(&h, &ProxyHeaders::Forwarded), Err(()));
     }
 
     #[test]
