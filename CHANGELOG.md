@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
 ### Added
 
 - `DpopKey`: an ES256 (P-256) DPoP key, generated or loaded from PKCS#8 PEM,
@@ -23,3 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `use_dpop_nonce` challenge to retry (RFC 9449 sections 7 and 9).
 - `examples/bluesky.rs`: an AT Protocol OAuth login (pushed authorization
   request, code exchange) and a PDS request, all with DPoP and server nonces.
+
+[Unreleased]: https://github.com/doxxx93/oauth-dpop/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/doxxx93/oauth-dpop/releases/tag/v0.1.0
