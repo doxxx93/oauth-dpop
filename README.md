@@ -10,7 +10,7 @@ Not on crates.io yet. The client side (0.1) works:
 
 - `DpopKey`: ES256 keys (generated or PKCS#8 PEM), the JWK thumbprint for
   `dpop_jkt`, and DPoP proofs.
-- `ResourceAuth`: the `Authorization: DPoP` and `DPoP` headers for requests
+- `ProtectedResourceAuth`: the `Authorization: DPoP` and `DPoP` headers for requests
   to protected resources, with resource server nonces.
 - The `oauth2` feature: `DpopHttpClient`, which adds proofs to the `oauth2`
   crate's token requests and retries on `use_dpop_nonce`.

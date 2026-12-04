@@ -8,7 +8,7 @@
 //! This crate covers the client side:
 //!
 //! - [`DpopKey`] holds the key and creates proofs.
-//! - [`ResourceAuth`] makes the headers for requests to protected resources
+//! - [`ProtectedResourceAuth`] makes the headers for requests to protected resources
 //!   and follows the nonces resource servers send.
 //! - With the `oauth2` feature, [`oauth2::DpopHttpClient`] adds proofs to
 //!   the [`oauth2`](::oauth2) crate's token requests.
@@ -27,4 +27,4 @@ pub mod oauth2;
 
 pub use error::Error;
 pub use key::DpopKey;
-pub use resource::{ResourceAuth, ResourceHeaders};
+pub use resource::{ProtectedResourceAuth, ResourceHeaders};

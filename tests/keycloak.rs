@@ -20,7 +20,7 @@
 
 use base64ct::{Base64UrlUnpadded, Encoding};
 use oauth_dpop::oauth2::{DpopHttpClient, is_dpop_bound};
-use oauth_dpop::{DpopKey, ResourceAuth};
+use oauth_dpop::{DpopKey, ProtectedResourceAuth};
 use oauth2::basic::{BasicClient, BasicErrorResponse, BasicTokenResponse};
 use oauth2::url::{Url, form_urlencoded};
 use oauth2::{
@@ -92,9 +92,9 @@ struct Reply {
     body: String,
 }
 
-/// A userinfo request through `ResourceAuth`, retried once on a nonce
+/// A userinfo request through `ProtectedResourceAuth`, retried once on a nonce
 /// challenge.
-async fn userinfo(auth: &ResourceAuth, access_token: &str) -> Reply {
+async fn userinfo(auth: &ProtectedResourceAuth, access_token: &str) -> Reply {
     let http = http();
     let url = userinfo_url();
     let mut retried = false;
@@ -162,7 +162,7 @@ async fn token_request_refresh_and_resource_request() {
     assert_bound(&token, &key);
 
     // Protected resource request (RFC 9449 section 7).
-    let auth = ResourceAuth::new(key.clone());
+    let auth = ProtectedResourceAuth::new(key.clone());
     let reply = userinfo(&auth, token.access_token().secret()).await;
     assert_eq!(reply.status, 200, "{}", reply.body);
     let claims: Value = serde_json::from_str(&reply.body).unwrap();
@@ -211,7 +211,7 @@ async fn keycloak_enforces_the_binding() {
     assert!(challenge.contains("invalid_token"), "{challenge}");
 
     // A proof from another key (RFC 9449 section 4.3, check 12).
-    let other = ResourceAuth::new(DpopKey::generate().unwrap());
+    let other = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
     let reply = userinfo(&other, access_token).await;
     assert_eq!(reply.status, 401, "{}", reply.body);
     let challenge = reply.www_authenticate.join(", ");

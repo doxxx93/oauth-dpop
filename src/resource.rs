@@ -7,8 +7,8 @@ use crate::{DpopKey, Error, syntax};
 /// section 7): the `Authorization` and `DPoP` headers for each request,
 /// and the nonces resource servers hand out (RFC 9449 section 9).
 ///
-/// It works with any HTTP client: [`ResourceAuth::headers`] returns header
-/// values as strings, and [`ResourceAuth::observe_response`] reads the
+/// It works with any HTTP client: [`ProtectedResourceAuth::headers`] returns header
+/// values as strings, and [`ProtectedResourceAuth::observe_response`] reads the
 /// status and headers of each response. When it returns `true`, send the
 /// request again with new headers, once.
 ///
@@ -16,11 +16,11 @@ use crate::{DpopKey, Error, syntax};
 /// nonces carry over between requests.
 ///
 /// ```no_run
-/// use oauth_dpop::{DpopKey, ResourceAuth};
+/// use oauth_dpop::{DpopKey, ProtectedResourceAuth};
 ///
 /// async fn get(
 ///     http: &reqwest::Client,
-///     auth: &ResourceAuth,
+///     auth: &ProtectedResourceAuth,
 ///     url: &str,
 ///     access_token: &str,
 /// ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
@@ -53,12 +53,12 @@ use crate::{DpopKey, Error, syntax};
 /// }
 /// ```
 #[derive(Debug)]
-pub struct ResourceAuth {
+pub struct ProtectedResourceAuth {
     key: DpopKey,
     nonces: NonceCache,
 }
 
-impl ResourceAuth {
+impl ProtectedResourceAuth {
     /// Authorization with proofs signed by `key`, which must be the key the
     /// access tokens are bound to.
     pub fn new(key: DpopKey) -> Self {
@@ -100,7 +100,7 @@ impl ResourceAuth {
     }
 
     /// Takes in the response to a request made with
-    /// [`ResourceAuth::headers`]; call it for every response.
+    /// [`ProtectedResourceAuth::headers`]; call it for every response.
     ///
     /// - `uri` is the request URI.
     /// - `status` is the response status code.
@@ -130,7 +130,7 @@ impl ResourceAuth {
 }
 
 /// The header values for one request to a protected resource, from
-/// [`ResourceAuth::headers`].
+/// [`ProtectedResourceAuth::headers`].
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct ResourceHeaders {
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn headers_match_figure_13() {
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         let headers = auth.headers("GET", URI, TOKEN).unwrap();
         // RFC 9449 figure 13.
         assert_eq!(
@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn nonce_challenge_then_retry_with_the_nonce() {
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         let first = auth.headers("GET", URI, TOKEN).unwrap();
         // RFC 9449 figure 24.
         let retry = auth.observe_response(
@@ -202,7 +202,7 @@ mod tests {
     fn rotated_nonce_on_success_is_used_next() {
         // RFC 9449 section 9 points to section 8.2: a nonce in a successful
         // response is used from the next request on.
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         let none: [&str; 0] = [];
         assert!(!auth.observe_response(URI, 200, none, Some("next-nonce")));
         let headers = auth.headers("GET", URI, TOKEN).unwrap();
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn rejects_an_access_token_that_is_not_token68() {
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         assert!(matches!(
             auth.headers("GET", URI, "a b"),
             Err(Error::InvalidAccessToken)
@@ -226,7 +226,7 @@ mod tests {
     fn refuses_a_uri_that_http_clients_read_differently() {
         // reqwest's WHATWG parser sends this to evil.example; a nonce from
         // good.example must not go there (RFC 9449 section 9).
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         assert!(!auth.observe_response(
             r"https://evil.example\@good.example/api",
             200,
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_the_access_token() {
-        let auth = ResourceAuth::new(DpopKey::generate().unwrap());
+        let auth = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
         let headers = auth.headers("GET", URI, TOKEN).unwrap();
         assert!(!format!("{headers:?}").contains(TOKEN));
     }
