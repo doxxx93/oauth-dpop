@@ -15,6 +15,10 @@
 //! `KEYCLOAK_URL` overrides `http://localhost:8080`. The realm in
 //! `tests/keycloak/dpop-realm.json` has a public client, `dpop-public`, with
 //! "Require DPoP bound tokens" on, and a user `alice` (password `alice`).
+//! With the `tower` feature, a confidential client, `dpop-resource-server`,
+//! introspects the tokens for `DpopLayer`; Keycloak 26.4 and later answer
+//! `active` only to a client in the token's audience, so `dpop-public` has
+//! an audience mapper that adds it.
 
 #![cfg(feature = "oauth2")]
 
@@ -317,4 +321,153 @@ async fn dpop_jkt_rejects_another_key() {
         .request_async(&other)
         .await;
     assert_refused(result, "invalid_request", "dpop_jkt");
+}
+
+/// The resource server side: Keycloak issues the token, and `DpopLayer`
+/// checks it with a `TokenBinding` that asks Keycloak's introspection
+/// endpoint (RFC 7662) whether the token is active and which key it is
+/// bound to (`cnf.jkt`, RFC 9449 section 6.2). The realm's confidential
+/// client `dpop-resource-server` makes the introspection requests.
+#[cfg(feature = "tower")]
+mod resource_server {
+    use std::convert::Infallible;
+
+    use oauth_dpop::tower::{Authenticated, DpopLayer, TokenBinding, TokenError, ValidToken};
+    use oauth_dpop::verifier::Verifier;
+    use tower::{Layer, ServiceExt, service_fn};
+
+    use super::*;
+
+    struct Introspection;
+
+    impl TokenBinding for Introspection {
+        /// `preferred_username`.
+        type Principal = String;
+
+        async fn validate(&self, access_token: &str) -> Result<ValidToken<String>, TokenError> {
+            let body = form_urlencoded::Serializer::new(String::new())
+                .append_pair("token", access_token)
+                .finish();
+            let response = http()
+                .post(format!(
+                    "{}/protocol/openid-connect/token/introspect",
+                    realm_url()
+                ))
+                .basic_auth("dpop-resource-server", Some("resource-server-secret"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| TokenError::Unavailable(e.into()))?;
+            let text = response
+                .text()
+                .await
+                .map_err(|e| TokenError::Unavailable(e.into()))?;
+            let claims: Value =
+                serde_json::from_str(&text).map_err(|e| TokenError::Unavailable(e.into()))?;
+            if claims["active"] != true {
+                return Err(TokenError::Invalid);
+            }
+            let user = claims["preferred_username"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            Ok(match claims["cnf"]["jkt"].as_str() {
+                Some(jkt) => ValidToken::bound(user, jkt),
+                None => ValidToken::unbound(user),
+            })
+        }
+    }
+
+    async fn resource(
+        request: ::http::Request<String>,
+    ) -> Result<::http::Response<String>, Infallible> {
+        let auth = request
+            .extensions()
+            .get::<Authenticated<String>>()
+            .expect("the layer adds Authenticated");
+        Ok(::http::Response::new(format!(
+            "{} {}",
+            auth.principal(),
+            auth.jkt().unwrap_or("bearer")
+        )))
+    }
+
+    fn request(authorization: &str, dpop: Option<&str>) -> ::http::Request<String> {
+        let mut builder = ::http::Request::get("/api").header("Authorization", authorization);
+        if let Some(dpop) = dpop {
+            builder = builder.header("DPoP", dpop);
+        }
+        builder.body(String::new()).unwrap()
+    }
+
+    fn www_authenticate(response: &::http::Response<String>) -> &str {
+        response.headers()["www-authenticate"].to_str().unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Keycloak; see the module docs"]
+    async fn dpop_layer_accepts_keycloak_tokens_and_enforces_the_binding() {
+        let key = DpopKey::generate().unwrap();
+        let token = password_grant(&DpopHttpClient::new(http(), key.clone())).await;
+        assert_bound(&token, &key);
+        let access_token = token.access_token().secret();
+        let uri = "https://rs.example.com/api";
+        let service = DpopLayer::new(Verifier::new(), Introspection, "https://rs.example.com")
+            .unwrap()
+            .accept_bearer()
+            .layer(service_fn(resource));
+
+        // The token and a proof from its key: through, with Keycloak's
+        // user and the key (RFC 9449 section 7.1).
+        let auth = ProtectedResourceAuth::new(key.clone());
+        let headers = auth.headers("GET", uri, access_token).unwrap();
+        let response = service
+            .clone()
+            .oneshot(request(&headers.authorization, Some(&headers.dpop)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{response:?}");
+        assert_eq!(response.body(), &format!("alice {}", key.jkt()));
+
+        // The same token as Bearer (section 7.2).
+        let response = service
+            .clone()
+            .oneshot(request(&format!("Bearer {access_token}"), None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert!(
+            www_authenticate(&response).starts_with(r#"Bearer error="invalid_token""#),
+            "{response:?}"
+        );
+
+        // A proof from another key (figure 16).
+        let thief = ProtectedResourceAuth::new(DpopKey::generate().unwrap());
+        let headers = thief.headers("GET", uri, access_token).unwrap();
+        let response = service
+            .clone()
+            .oneshot(request(&headers.authorization, Some(&headers.dpop)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert!(
+            www_authenticate(&response).contains(
+                r#"DPoP error="invalid_token", error_description="Invalid DPoP key binding""#
+            ),
+            "{response:?}"
+        );
+
+        // A token Keycloak does not know.
+        let headers = auth.headers("GET", uri, "not-a-token").unwrap();
+        let response = service
+            .oneshot(request(&headers.authorization, Some(&headers.dpop)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 401);
+        assert!(
+            www_authenticate(&response).contains(r#"error_description="Invalid token""#),
+            "{response:?}"
+        );
+    }
 }
