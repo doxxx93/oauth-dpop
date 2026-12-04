@@ -60,16 +60,19 @@ type AtprotoClient = oauth2::Client<
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let handle = std::env::args()
+    let mut handle = std::env::args()
         .nth(1)
         .ok_or("usage: cargo run --example bluesky --features oauth2 -- <handle>")?
         .to_ascii_lowercase();
-    if !handle.contains('.')
-        || !handle
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+    if !handle
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
     {
         return Err(format!("{handle} is not a handle").into());
+    }
+    if !handle.contains('.') {
+        // As the Bluesky app does for a bare name.
+        handle.push_str(".bsky.social");
     }
     let web = reqwest::Client::builder()
         // oauth2 asks for no redirects on token requests.
