@@ -14,13 +14,27 @@ include = ["/src", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APAC
 # Not on crates.io yet. Remove when the release workflow is added.
 publish = false
 
+[features]
+# `DpopHttpClient`, a wrapper for the `oauth2` crate's HTTP clients.
+oauth2 = ["dep:oauth2"]
+
 [dependencies]
 base64ct = { version = "1.8.3", features = ["alloc"] }
 getrandom = "0.4.3"
+oauth2 = { version = "5.0.0", default-features = false, optional = true }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pem", "std"] }
 serde_json = "1.0.154"
 sha2 = { version = "0.11.3", default-features = false }
 zeroize = "1.9.2"
+
+[dev-dependencies]
+# No TLS: the doc examples only compile, and the Keycloak test talks plain
+# HTTP to localhost.
+oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints.rust]
 missing_docs = "warn"

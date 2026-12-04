@@ -8,6 +8,11 @@ all-features = true
 # Unmaintained crates fail too.
 unmaintained = "all"
 yanked = "deny"
+ignore = [
+    # chrono is unmaintained, with no safe upgrade. oauth2 5.0 (the `oauth2`
+    # feature) depends on it, so it stays until oauth2 moves off it.
+    { id = "RUSTSEC-2026-0543", reason = "required by oauth2 5.0; no alternative until oauth2 drops chrono" },
+]
 
 [licenses]
 # Add licenses here as dependencies need them, with the reason.
@@ -16,6 +21,9 @@ allow = [
     "Apache-2.0",
     # subtle (constant-time helpers under every RustCrypto crate, so p256).
     "BSD-3-Clause",
+    # ICU crates under url's idna, which oauth2 depends on; unicode-ident
+    # (proc-macro2) for the derive macros in that tree.
+    "Unicode-3.0",
 ]
 confidence-threshold = 0.8
 

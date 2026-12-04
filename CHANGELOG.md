@@ -12,3 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DpopKey`: an ES256 (P-256) DPoP key, generated or loaded from PKCS#8 PEM,
   with its public JWK, its RFC 7638 thumbprint (`jkt()`, for `dpop_jkt`) and
   `proof()`, which signs a DPoP proof for a request (RFC 9449 section 4.2).
+- `oauth2` feature: `DpopHttpClient`, a wrapper for any `oauth2` 5
+  `AsyncHttpClient` or `SyncHttpClient` that adds a DPoP proof to every
+  request, keeps the latest `DPoP-Nonce` per server and retries once on
+  `use_dpop_nonce` (RFC 9449 sections 5 and 8), and `is_dpop_bound`, which
+  checks that a token response's `token_type` is `DPoP`.

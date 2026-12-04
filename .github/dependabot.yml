@@ -13,6 +13,10 @@ updates:
       # `DpopKey::to_pkcs8_pem` returns `zeroize::Zeroizing`.
       - dependency-name: zeroize
         update-types: ["version-update:semver-major"]
+      # `DpopHttpClient` implements oauth2's HTTP client traits (the
+      # `oauth2` feature).
+      - dependency-name: oauth2
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

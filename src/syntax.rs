@@ -1,4 +1,4 @@
-//! Syntax checks and URI handling.
+//! Syntax checks and URI handling shared by proofs and nonce caching.
 
 use crate::Error;
 
@@ -11,6 +11,27 @@ pub(crate) fn htu(uri: &str) -> Result<&str, Error> {
     }
     let end = uri.find(['?', '#']).unwrap_or(uri.len());
     Ok(&uri[..end])
+}
+
+/// The origin of an absolute `http` or `https` URI, used as the nonce cache
+/// key: scheme and host lowercased, user information dropped and the
+/// default port removed. A nonce is only valid at the server that issued it
+/// (RFC 9449 section 9).
+pub(crate) fn origin(uri: &str) -> Option<String> {
+    let rest = strip_http_scheme(uri)?;
+    let scheme = &uri[..uri.len() - rest.len() - 3];
+    let authority = authority(rest);
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if host_port.is_empty() {
+        return None;
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let mut host_port = host_port.to_ascii_lowercase();
+    let default_port = if scheme == "https" { ":443" } else { ":80" };
+    if host_port.ends_with(default_port) {
+        host_port.truncate(host_port.len() - default_port.len());
+    }
+    Some(format!("{scheme}://{host_port}"))
 }
 
 /// The part of `uri` after `http://` or `https://` (scheme matched without
@@ -91,6 +112,28 @@ mod tests {
         ] {
             assert_eq!(htu(uri), Err(Error::InvalidUri), "{uri}");
         }
+    }
+
+    #[test]
+    fn origin_normalizes_case_userinfo_and_default_port() {
+        let expected = Some("https://server.example.com".to_owned());
+        assert_eq!(origin("https://server.example.com/token"), expected);
+        assert_eq!(origin("HTTPS://Server.Example.COM:443/x?y"), expected);
+        assert_eq!(origin("https://user@server.example.com#f"), expected);
+        assert_eq!(
+            origin("https://server.example.com:8443/token"),
+            Some("https://server.example.com:8443".to_owned())
+        );
+        assert_eq!(
+            origin("http://localhost:80/a"),
+            Some("http://localhost".to_owned())
+        );
+        assert_eq!(
+            origin("http://[::1]:8080/a"),
+            Some("http://[::1]:8080".to_owned())
+        );
+        assert_eq!(origin("/token"), None);
+        assert_eq!(origin("https://user@/token"), None);
     }
 
     #[test]
