@@ -77,12 +77,6 @@ fn is_token68_tail(rest: &str) -> bool {
 /// Splits a list at top-level commas, keeping quoted strings whole, and
 /// drops empty elements (RFC 9110 section 5.6.1).
 fn split_list(value: &str) -> Vec<&str> {
-    split_on(value, ',')
-}
-
-/// Splits `value` at each `separator` outside quoted strings, trimming the
-/// parts and dropping empty ones.
-pub(crate) fn split_on(value: &str, separator: char) -> Vec<&str> {
     let mut elements = Vec::new();
     let mut start = 0;
     let mut in_quotes = false;
@@ -94,7 +88,7 @@ pub(crate) fn split_on(value: &str, separator: char) -> Vec<&str> {
             escaped = true;
         } else if c == '"' {
             in_quotes = !in_quotes;
-        } else if c == separator && !in_quotes {
+        } else if c == ',' && !in_quotes {
             elements.push(value[start..i].trim());
             start = i + 1;
         }
@@ -113,7 +107,7 @@ fn take_token(s: &str) -> (&str, &str) {
 }
 
 /// The value of a `token` or `quoted-string` (RFC 9110 section 5.6.4).
-pub(crate) fn unquote(value: &str) -> String {
+fn unquote(value: &str) -> String {
     let Some(inner) = value.strip_prefix('"') else {
         return value.to_owned();
     };

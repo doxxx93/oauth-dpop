@@ -372,10 +372,15 @@ mod resource_server {
                 .as_str()
                 .unwrap_or("")
                 .to_owned();
-            Ok(match claims["cnf"]["jkt"].as_str() {
-                Some(jkt) => ValidToken::bound(user, jkt),
-                None => ValidToken::unbound(user),
-            })
+            // A token bound some other way (`cnf.x5t#S256`) is not a
+            // bearer token either.
+            match claims.get("cnf") {
+                None => Ok(ValidToken::unbound(user)),
+                Some(cnf) => match cnf["jkt"].as_str() {
+                    Some(jkt) => Ok(ValidToken::bound(user, jkt)),
+                    None => Err(TokenError::Invalid),
+                },
+            }
         }
     }
 

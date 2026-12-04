@@ -77,7 +77,10 @@
 //!
 //! With axum, add the layer to the routes it protects:
 //! `Router::new().route("/items", get(items)).layer(layer)`, and read the
-//! principal with `Extension<Authenticated<P>>`.
+//! principal with `Extension<Authenticated<P>>`. `Router::nest` takes its
+//! prefix off the path before inner layers see it, so a layer inside a
+//! nested router needs that prefix in its external URL (or goes on the
+//! outer router).
 
 use std::fmt;
 use std::future::Future;
@@ -94,7 +97,7 @@ use tower_service::Service;
 use crate::verifier::{
     BoxError, MemoryReplayStore, NoNonce, NoncePolicy, ReplayStore, Request, Verifier, VerifyError,
 };
-use crate::{Error, challenge, syntax};
+use crate::{Error, syntax};
 
 const DPOP: HeaderName = HeaderName::from_static("dpop");
 const DPOP_NONCE: HeaderName = HeaderName::from_static("dpop-nonce");
@@ -195,6 +198,10 @@ impl<P> ValidToken<P> {
     /// A token bound to no key: a bearer token (RFC 6750). The layer takes
     /// it only under the `Bearer` scheme, with
     /// [`DpopLayer::accept_bearer`].
+    ///
+    /// A token with any confirmation (`cnf`), such as a certificate-bound
+    /// token's `x5t#S256` (RFC 8705), is bound: refuse it with
+    /// [`TokenError::Invalid`] rather than pass it off as unbound.
     pub fn unbound(principal: P) -> Self {
         Self {
             principal,
@@ -298,8 +305,25 @@ struct Config {
     host: String,
     /// The external path prefix, without a trailing slash.
     prefix: String,
-    trust_forwarded: bool,
+    proxy: Option<ProxyHeaders>,
     accept_bearer: bool,
+}
+
+/// The headers a reverse proxy reports the client's scheme and host in,
+/// for [`DpopLayer::trust_proxy_headers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProxyHeaders {
+    /// `proto` and `host` of the last element of `Forwarded` (RFC 7239).
+    /// `X-Forwarded-*` are not read.
+    Forwarded,
+    /// The last values of `X-Forwarded-Proto` and `X-Forwarded-Host`.
+    /// `Forwarded` is not read.
+    XForwarded,
+    /// The last value of `X-Forwarded-Proto`, with the host from the
+    /// external URL: for proxies that set no host header, such as AWS
+    /// load balancers and Cloudflare.
+    XForwardedProto,
 }
 
 impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
@@ -313,7 +337,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
     /// The request path is appended to it. The `Host` header and the URI
     /// the server sees are not used, since behind a proxy they differ from
     /// what the client signed; see
-    /// [`DpopLayer::trust_forwarded_headers`] for proxies that report them.
+    /// [`DpopLayer::trust_proxy_headers`] for proxies that report them.
     ///
     /// Fails with [`Error::InvalidUri`] unless `external_url` is an
     /// absolute `http` or `https` URL without user information, query or
@@ -336,7 +360,7 @@ impl<B: TokenBinding, R: ReplayStore, N: NoncePolicy> DpopLayer<B, R, N> {
                 scheme: scheme.to_owned(),
                 host: host.to_owned(),
                 prefix: path.trim_end_matches('/').to_owned(),
-                trust_forwarded: false,
+                proxy: None,
                 accept_bearer: false,
             }),
             core: Arc::new(Core {
@@ -359,16 +383,21 @@ impl<B, R, N> DpopLayer<B, R, N> {
     }
 
     /// Takes the scheme and host of the request from the reverse proxy in
-    /// front of the server: `proto` and `host` of the last element of
-    /// `Forwarded` (RFC 7239), or else the last values of
-    /// `X-Forwarded-Proto` and `X-Forwarded-Host`. What they leave out
-    /// comes from the external URL, and so does the path prefix.
+    /// front of the server, in the `headers` it sets. A host from the proxy
+    /// replaces the host and port of the external URL (`X-Forwarded-Port`
+    /// is not read); what the proxy leaves out, and the path prefix, come
+    /// from the external URL.
     ///
-    /// Turn it on only behind a proxy that sets these headers itself:
-    /// anyone can send them, and the last value is the one the nearest
-    /// proxy added.
-    pub fn trust_forwarded_headers(mut self) -> Self {
-        Arc::make_mut(&mut self.config).trust_forwarded = true;
+    /// Clients can send these headers too. Choose only headers the proxy
+    /// sets on every request, replacing or appending to what the client
+    /// sent, and strips otherwise: the layer reads the last value, which is
+    /// then the proxy's. A `Forwarded` value must follow the grammar of RFC
+    /// 7239 section 4, or the request is refused with `400`, since a lenient
+    /// reading lets a client hide the proxy's element (behind an open
+    /// quote, say). So is a host that is not `host[:port]` or a scheme
+    /// other than `http` or `https`.
+    pub fn trust_proxy_headers(mut self, headers: ProxyHeaders) -> Self {
+        Arc::make_mut(&mut self.config).proxy = Some(headers);
         self
     }
 
@@ -772,10 +801,9 @@ impl Config {
         if !path.starts_with('/') {
             return None;
         }
-        let (proto, host) = if self.trust_forwarded {
-            forwarded(&parts.headers)
-        } else {
-            (None, None)
+        let (proto, host) = match self.proxy {
+            Some(trusted) => proxy_reported(&parts.headers, trusted).ok()?,
+            None => (None, None),
         };
         let scheme = match proto {
             Some(proto) if proto.eq_ignore_ascii_case("https") => "https",
@@ -792,35 +820,127 @@ impl Config {
     }
 }
 
-/// The `proto` and `host` the nearest proxy reported: from the last element
-/// of `Forwarded` (RFC 7239 section 4) if there is one, else the last
-/// values of `X-Forwarded-Proto` and `X-Forwarded-Host`.
-fn forwarded(headers: &HeaderMap) -> (Option<String>, Option<String>) {
-    if let Some(element) = last_element(headers, &FORWARDED) {
-        let (mut proto, mut host) = (None, None);
-        for pair in challenge::split_on(element, ';') {
-            let Some((name, value)) = pair.split_once('=') else {
-                continue;
-            };
-            let value = challenge::unquote(value.trim());
-            match name.trim() {
-                name if name.eq_ignore_ascii_case("proto") => proto = Some(value),
-                name if name.eq_ignore_ascii_case("host") => host = Some(value),
-                _ => {}
-            }
-        }
-        return (proto, host);
+/// A scheme and host from a proxy.
+type Reported = (Option<String>, Option<String>);
+
+/// The `proto` and `host` the proxy reported in the headers `trusted`, or
+/// `Err` when they are malformed.
+fn proxy_reported(headers: &HeaderMap, trusted: ProxyHeaders) -> Result<Reported, ()> {
+    match trusted {
+        ProxyHeaders::Forwarded => last_forwarded_element(headers),
+        ProxyHeaders::XForwarded => Ok((
+            last_value(headers, &X_FORWARDED_PROTO)?,
+            last_value(headers, &X_FORWARDED_HOST)?,
+        )),
+        ProxyHeaders::XForwardedProto => Ok((last_value(headers, &X_FORWARDED_PROTO)?, None)),
     }
-    (
-        last_element(headers, &X_FORWARDED_PROTO).map(str::to_owned),
-        last_element(headers, &X_FORWARDED_HOST).map(str::to_owned),
-    )
 }
 
-/// The last element of the comma-separated list in the fields `name`.
-fn last_element<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
-    let value = headers.get_all(name).iter().next_back()?.to_str().ok()?;
-    challenge::split_on(value, ',').pop()
+/// The last value of the comma-separated list in the fields `name`: `Ok(None)`
+/// without such a field, `Err` if the last field is not visible ASCII or
+/// ends in an empty value.
+fn last_value(headers: &HeaderMap, name: &HeaderName) -> Result<Option<String>, ()> {
+    let Some(field) = headers.get_all(name).iter().next_back() else {
+        return Ok(None);
+    };
+    let field = field.to_str().map_err(|_| ())?;
+    let last = field.rsplit(',').next().unwrap_or("").trim();
+    if last.is_empty() {
+        return Err(());
+    }
+    Ok(Some(last.to_owned()))
+}
+
+/// `proto` and `host` of the last element of all `Forwarded` fields, each
+/// parsed to the grammar of RFC 7239 section 4:
+///
+/// ```text
+/// Forwarded         = 1#forwarded-element
+/// forwarded-element = [ forwarded-pair ] *( ";" [ forwarded-pair ] )
+/// forwarded-pair    = token "=" value
+/// value             = token / quoted-string
+/// ```
+///
+/// A parameter may occur once per element. Anything else is `Err`.
+fn last_forwarded_element(headers: &HeaderMap) -> Result<Reported, ()> {
+    let mut last = (None, None);
+    for field in headers.get_all(FORWARDED) {
+        let mut rest = field.to_str().map_err(|_| ())?.as_bytes();
+        loop {
+            // One element: pairs separated by `;`.
+            let mut names: Vec<String> = Vec::new();
+            let (mut proto, mut host) = (None, None);
+            loop {
+                rest = rest.trim_ascii_start();
+                if !matches!(rest.first(), None | Some(b';' | b',')) {
+                    let (name, after) = take_token(rest)?;
+                    let (value, after) = take_value(after.strip_prefix(b"=").ok_or(())?)?;
+                    let name = name.to_ascii_lowercase();
+                    if names.contains(&name) {
+                        return Err(());
+                    }
+                    match name.as_str() {
+                        "proto" => proto = Some(value),
+                        "host" => host = Some(value),
+                        _ => {}
+                    }
+                    names.push(name);
+                    rest = after.trim_ascii_start();
+                }
+                match rest.split_first() {
+                    Some((b';', after)) => rest = after,
+                    _ => break,
+                }
+            }
+            if !names.is_empty() {
+                last = (proto, host);
+            }
+            match rest.split_first() {
+                None => break,
+                Some((b',', after)) => rest = after,
+                Some(_) => return Err(()),
+            }
+        }
+    }
+    Ok(last)
+}
+
+/// A leading `token` (RFC 9110 section 5.6.2), which must not be empty.
+fn take_token(s: &[u8]) -> Result<(String, &[u8]), ()> {
+    let end = s
+        .iter()
+        .position(|&b| !(b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)))
+        .unwrap_or(s.len());
+    if end == 0 {
+        return Err(());
+    }
+    Ok((String::from_utf8_lossy(&s[..end]).into_owned(), &s[end..]))
+}
+
+/// A leading `token` or `quoted-string` (RFC 9110 section 5.6.4), unquoted.
+fn take_value(s: &[u8]) -> Result<(String, &[u8]), ()> {
+    let Some(mut rest) = s.strip_prefix(b"\"") else {
+        return take_token(s);
+    };
+    let mut value = String::new();
+    loop {
+        match rest.split_first() {
+            Some((b'"', after)) => return Ok((value, after)),
+            Some((b'\\', after)) => match after.split_first() {
+                Some((&b, after)) if b == b'\t' || (b' '..=b'~').contains(&b) => {
+                    value.push(char::from(b));
+                    rest = after;
+                }
+                _ => return Err(()),
+            },
+            Some((&b, after)) if b == b'\t' || (b' '..=b'~').contains(&b) => {
+                value.push(char::from(b));
+                rest = after;
+            }
+            // Unterminated, or a byte a quoted-string cannot hold.
+            _ => return Err(()),
+        }
+    }
 }
 
 /// The scheme of an `Authorization` value and its `token68` credentials,
@@ -893,30 +1013,100 @@ mod tests {
         headers
     }
 
+    fn reported(pairs: &[(&'static str, &str)], trusted: ProxyHeaders) -> Result<Reported, ()> {
+        proxy_reported(&headers(pairs), trusted)
+    }
+
+    fn some(proto: &str, host: &str) -> Result<Reported, ()> {
+        Ok((Some(proto.to_owned()), Some(host.to_owned())))
+    }
+
     #[test]
-    fn forwarded_takes_the_last_element() {
-        let h = headers(&[
+    fn forwarded_takes_the_last_element_of_all_fields() {
+        let pairs = [
             ("forwarded", "for=1.2.3.4;host=evil.example;proto=http"),
             (
                 "forwarded",
                 "for=5.6.7.8, for=9.9.9.9;Proto=HTTPS;Host=\"api.example.com:8443\"",
             ),
             ("x-forwarded-host", "ignored.example"),
-        ]);
+        ];
         assert_eq!(
-            forwarded(&h),
-            (Some("HTTPS".into()), Some("api.example.com:8443".into()))
+            reported(&pairs, ProxyHeaders::Forwarded),
+            some("HTTPS", "api.example.com:8443")
         );
-        // Without Forwarded, the X-Forwarded-* headers.
-        let h = headers(&[
+        // Quoted-pairs, empty elements and pairs, and an element that
+        // reports neither.
+        assert_eq!(
+            reported(
+                &[("forwarded", "host=\"a\\.example\";;proto=https,, ")],
+                ProxyHeaders::Forwarded
+            ),
+            some("https", "a.example")
+        );
+        assert_eq!(
+            reported(
+                &[("forwarded", "host=a.example, for=192.0.2.1")],
+                ProxyHeaders::Forwarded
+            ),
+            Ok((None, None))
+        );
+        assert_eq!(reported(&[], ProxyHeaders::Forwarded), Ok((None, None)));
+    }
+
+    #[test]
+    fn malformed_forwarded_is_refused() {
+        for value in [
+            // The proxy's element would land inside the client's open quote.
+            "host=evil.example;x=\", for=192.0.2.1;host=api.example.com;proto=https",
+            // RFC 7239 section 4: once per element.
+            "host=evil.example;host=api.example.com",
+            // A port needs quotes: `:` is not a token character.
+            "host=api.example.com:8443",
+            "host",
+            "host=",
+            "=x",
+            "host=a b",
+            "host=\"a\\",
+        ] {
+            assert_eq!(
+                reported(&[("forwarded", value)], ProxyHeaders::Forwarded),
+                Err(()),
+                "{value}"
+            );
+        }
+        // Bytes outside visible ASCII do not fall back to anything.
+        let mut h = headers(&[("x-forwarded-host", "evil.example")]);
+        h.append("forwarded", HeaderValue::from_bytes(b"host=\x80").unwrap());
+        assert_eq!(proxy_reported(&h, ProxyHeaders::Forwarded), Err(()));
+    }
+
+    #[test]
+    fn each_choice_reads_only_its_headers() {
+        let pairs = [
+            ("forwarded", "host=evil.example;proto=http"),
             ("x-forwarded-proto", "http, https"),
             ("x-forwarded-host", "evil.example"),
             ("x-forwarded-host", "evil.example, api.example.com"),
-        ]);
+        ];
         assert_eq!(
-            forwarded(&h),
-            (Some("https".into()), Some("api.example.com".into()))
+            reported(&pairs, ProxyHeaders::XForwarded),
+            some("https", "api.example.com")
         );
-        assert_eq!(forwarded(&HeaderMap::new()), (None, None));
+        assert_eq!(
+            reported(&pairs, ProxyHeaders::XForwardedProto),
+            Ok((Some("https".to_owned()), None))
+        );
+        assert_eq!(
+            reported(&pairs, ProxyHeaders::Forwarded),
+            some("http", "evil.example")
+        );
+        assert_eq!(
+            reported(
+                &[("x-forwarded-host", "a.example, ")],
+                ProxyHeaders::XForwarded
+            ),
+            Err(())
+        );
     }
 }
