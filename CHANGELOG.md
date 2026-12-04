@@ -17,3 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request, keeps the latest `DPoP-Nonce` per server and retries once on
   `use_dpop_nonce` (RFC 9449 sections 5 and 8), and `is_dpop_bound`, which
   checks that a token response's `token_type` is `DPoP`.
+- `ResourceAuth`: the `Authorization: DPoP` and `DPoP` (with `ath`) header
+  values for requests to protected resources, for any HTTP client, and
+  `observe_response`, which keeps resource server nonces and reports a `401`
+  `use_dpop_nonce` challenge to retry (RFC 9449 sections 7 and 9).

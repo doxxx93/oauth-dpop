@@ -17,6 +17,9 @@ updates:
       # `oauth2` feature).
       - dependency-name: oauth2
         update-types: ["version-update:semver-major"]
+      # Dev-dependency kept at the reqwest that oauth2 5.0 uses.
+      - dependency-name: reqwest
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
