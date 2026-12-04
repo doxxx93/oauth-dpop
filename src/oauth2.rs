@@ -91,6 +91,10 @@ where
 /// answers `400` with `use_dpop_nonce` and a new nonce, sends the request
 /// once more with a new proof carrying that nonce (RFC 9449 section 8).
 ///
+/// Nonces are kept per origin (scheme, host and port). Authorization
+/// servers that share an origin but issue their own nonces, such as two
+/// Keycloak realms on one host, should each get their own `DpopHttpClient`.
+///
 /// It implements [`SyncHttpClient`] when the wrapped client does, and
 /// [`AsyncHttpClient`] when the wrapped client is `Sync` and its futures are
 /// `Send`: `reqwest::Client` outside WebAssembly, a custom client returning
