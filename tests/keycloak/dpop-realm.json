@@ -1,0 +1,32 @@
+{
+  "realm": "dpop",
+  "enabled": true,
+  "sslRequired": "none",
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@example.com",
+      "emailVerified": true,
+      "firstName": "Alice",
+      "lastName": "Example",
+      "credentials": [
+        { "type": "password", "value": "alice", "temporary": false }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "dpop-public",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["http://127.0.0.1/callback"],
+      "attributes": {
+        "dpop.bound.access.tokens": "true",
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

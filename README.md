@@ -6,7 +6,18 @@ HTTP clients, and a tower layer for resource servers.
 
 ## Status
 
-Not implemented yet and not on crates.io.
+Not on crates.io yet. The client side (0.1) works:
+
+- `DpopKey`: ES256 keys (generated or PKCS#8 PEM), the JWK thumbprint for
+  `dpop_jkt`, and DPoP proofs.
+- `ResourceAuth`: the `Authorization: DPoP` and `DPoP` headers for requests
+  to protected resources, with resource server nonces.
+- The `oauth2` feature: `DpopHttpClient`, which adds proofs to the `oauth2`
+  crate's token requests and retries on `use_dpop_nonce`.
+
+It is tested against the RFC 9449 examples and against Keycloak 26.4 and
+26.8 (`tests/keycloak.rs`). The verifier and the tower layer for resource
+servers come next.
 
 ## License
 
